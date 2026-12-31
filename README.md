@@ -140,6 +140,14 @@ vantal/
 
 </details>
 
+## Demo
+
+[Listen / Download Audio Demo (0:54, WAV)](Demo%20Vantal.wav)
+
+*Beat produced by me (**heaven943**) — coming soon on YouTube. Check out my other beats on [YouTube](https://www.youtube.com/@oplmyt6495).*
+
+
+
 ---
 
 ## License
