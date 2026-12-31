@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="logo1.png" width="120" alt="Vantal Logo" />
+
 # Vantal
 
 **Paint vocal and audio effects directly onto a waveform timeline.**  
@@ -8,9 +10,6 @@ A studio effect canvas plugin built in Rust (`nih_plug` + native `wry` WebView) 
 [![Formats](https://img.shields.io/badge/formats-VST3%20%7C%20CLAP%20%7C%20Standalone-111111?style=flat-square)](#quick-start)
 [![Rust](https://img.shields.io/badge/rust-2021-orange?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square)](#license)
-
-<!-- Replace with your actual screenshot or demo GIF (< 200 KB recommended) -->
-![Vantal waveform canvas interface showing painted effect regions](docs/preview.png)
 
 </div>
 
@@ -50,8 +49,8 @@ Instead of automating dozens of mixer tracks and send buses for vocal chops, stu
 ### Build VST3 & CLAP Bundles
 
 ```bash
-git clone [https://github.com/your-username/vantal.git](https://github.com/your-username/vantal.git)
-cd vantal
+git clone [https://github.com/unzigpascroyable/Vantal-Audio.git](https://github.com/unzigpascroyable/Vantal-Audio.git)
+cd Vantal-Audio
 cargo xtask bundle vantal --release
 ```
 
