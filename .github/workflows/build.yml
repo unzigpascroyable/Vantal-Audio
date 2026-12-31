@@ -1,0 +1,27 @@
+name: Build Vantal
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ windows-latest, macos-latest ]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build VST3 & CLAP
+        run: cargo xtask bundle vantal --release
+
+      - name: Upload bundled plugins
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vantal-${{ matrix.os }}
+          path: target/bundled/
