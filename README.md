@@ -95,6 +95,14 @@ cargo run --release --bin vantal-standalone
 | **Tape Start** | Vinyl spin-up speed curve & filter sweep |
 | **Harmonies** | 2–4 voice scale-locked choir & stereo spread |
 | **Glitch** | Raw rhythmic slice repeat, gate & decay |
+| **Formant** | Pitch-locked STFT cepstral vocal timbre shift |
+| **Shimmer** | Octave-pitched feedback reverb & ethereal tail |
+| **Freeze** | Spectral FFT vocal freeze pad & shimmer decay |
+| **Riser** | Vocal reverb riser with pitch climb & filter sweep |
+| **Spinback** | DJ vinyl backspin & BPM-synced platter scratch |
+| **Granular** | Stereo micro-grain vocal cloud & octave sparkle |
+| **Orbit** | BPM-synced 8D spatial auto-pan & depth filter |
+| **Flanger** | BPM-synced stereo jet flanger & resonant sweep |
 
 ---
 
