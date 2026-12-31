@@ -2,7 +2,7 @@
 
 <img src="logo1.png" width="120" alt="Vantal Logo" />
 
-<h1>Vantal 0.1.0</h1>
+<h1>Vantal 0.2.0</h1>
 
 **Paint vocal and audio effects directly onto a waveform timeline.**  
 A studio effect canvas plugin built in Rust (`nih_plug` + native `wry` WebView) for **VST3**, **CLAP**, and **Standalone**.
