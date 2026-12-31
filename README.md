@@ -49,7 +49,7 @@ Instead of automating dozens of mixer tracks and send buses for vocal chops, stu
 ### Build VST3 & CLAP Bundles
 
 ```bash
-git clone [https://github.com/unzigpascroyable/Vantal-Audio.git](https://github.com/unzigpascroyable/Vantal-Audio.git)
+git clone https://github.com/unzigpascroyable/Vantal-Audio.git
 cd Vantal-Audio
 cargo xtask bundle vantal --release
 ```
