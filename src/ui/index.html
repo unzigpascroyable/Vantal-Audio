@@ -9,6 +9,7 @@
     --bg-void: #0E0E0D;
     --bg-canvas: #111110;
     --bg-surface: #161615;
+    --bg-panel: #161615;
     --bg-raised: #1C1C1A;
     --bg-hover: #232320;
     --bg-active: #2A2A27;
@@ -325,31 +326,30 @@
     cursor: grabbing;
   }
 
-  /* ── 16-BRUSH STUDIO MATRIX (8x2) ────────────────────────────────── */
   .brushbar {
     background: var(--bg-canvas);
     border-bottom: 1px solid var(--line);
     display: grid;
     grid-template-columns: repeat(8, 1fr);
-    grid-auto-rows: 30px;
+    grid-auto-rows: 26px;
   }
 
   .brush-btn {
-    height: 30px;
-    padding: 0 9px;
+    height: 26px;
+    padding: 0 8px;
     border-right: 1px solid var(--line-subtle);
     border-bottom: 1px solid var(--line-subtle);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 5px;
     position: relative;
     color: var(--ink-soft);
     background: var(--bg-canvas);
   }
 
   .brush-btn:nth-child(8n) { border-right: 0; }
-  .brush-btn:nth-child(n+9) { border-bottom: 0; }
+  .brush-btn:nth-child(n+17) { border-bottom: 0; }
 
   .brush-btn:hover {
     background: var(--bg-surface);
@@ -976,6 +976,8 @@
   .preset-mini-btn:hover:not(:disabled) { background: var(--bg-active); color: var(--ink); }
   .preset-mini-btn.danger:hover:not(:disabled) { background: var(--rec-bg); color: #EBC3C0; }
   .harmony-matrix, .voice-matrix { display: grid; grid-template-columns: repeat(3, 58px); border-top: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--bg-canvas); }
+  .key-select { height: 28px; min-width: 72px; background: var(--bg-canvas); color: var(--ink); border: 1px solid var(--line); font-family: var(--font-mono); font-size: 10px; padding: 0 6px; outline: none; }
+  .key-select:hover { background: var(--bg-raised); }
   #beatFileInput { display: none; }
 
   #wavFileInput {
@@ -1157,7 +1159,7 @@
       <span><b>Wheel</b> Zoom</span>
       <span><b>Alt+Drag</b> Pan</span>
       <span><b>RMB</b> Delete</span>
-      <span><b>1–0</b> Brushes</span>
+      <span><b>1–0 / Q–P</b> Brushes</span>
       <span><b>Shift</b> Fine</span>
     </span>
   </footer>
@@ -1194,6 +1196,9 @@
 
   let dragOp = null;
   let hoverRegionId = null;
+  let needsRedraw = true;
+  let lastPlayIconState = null;
+  function markDirty() { needsRedraw = true; }
 
   const elStatusDot = document.getElementById('statusDot');
   const elStatusText = document.getElementById('statusText');
@@ -1411,6 +1416,83 @@
         { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
       ],
     },
+    Formant: {
+      knobs: [
+        { key: 'formant_semitones', label: 'Formant', min: -12, max: 12, step: 0.5, fmt: semiFmt },
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+        { key: 'reverb', label: 'Space', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Shimmer: {
+      knobs: [
+        { key: 'pitch_semitones', label: 'Pitch', min: -12, max: 12, step: 1, fmt: semiFmt },
+        { key: 'reverb', label: 'Size', min: 0, max: 1, fmt: pctFmt },
+        { key: 'feedback', label: 'Shimmer', min: 0, max: 0.92, fmt: pctFmt },
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+        { key: 'width', label: 'Width', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Freeze: {
+      knobs: [
+        { key: 'reverb', label: 'Tail', min: 0, max: 1, fmt: v => (0.8 + v * 3.0).toFixed(1) + 's' },
+        { key: 'depth', label: 'Drift', min: 0, max: 1, fmt: pctFmt },
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+        { key: 'width', label: 'Width', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Riser: {
+      riserControls: true,
+      knobs: [
+        { key: 'reverb', label: 'Length', min: 0, max: 1, fmt: v => (0.65 + v * 3.10).toFixed(2) + 's' },
+        { key: 'pitch_semitones', label: 'Climb', min: 0, max: 12, step: 1, fmt: semiFmt },
+        { key: 'tone', label: 'Sweep', min: 0, max: 1, fmt: pctFmt },
+        { key: 'width', label: 'Width', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Level', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Spinback: {
+      spinbackControls: true,
+      rate: true,
+      knobs: [
+        { key: 'drive', label: 'Speed', min: 0, max: 1, fmt: pctFmt },
+        { key: 'duty', label: 'Fader', min: 0.10, max: 0.95, fmt: pctFmt },
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Granular: {
+      knobs: [
+        { key: 'duty', label: 'Grain', min: 0.10, max: 0.95, fmt: v => Math.round(18 + v * 92) + 'ms' },
+        { key: 'depth', label: 'Density', min: 0, max: 1, fmt: pctFmt },
+        { key: 'pitch_semitones', label: 'Sparkle', min: -12, max: 12, step: 1, fmt: semiFmt },
+        { key: 'width', label: 'Spread', min: 0, max: 1, fmt: pctFmt },
+        { key: 'reverb', label: 'Space', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Orbit: {
+      rate: true,
+      knobs: [
+        { key: 'depth', label: 'Pan', min: 0, max: 1, fmt: pctFmt },
+        { key: 'width', label: '3D Depth', min: 0, max: 1, fmt: pctFmt },
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+        { key: 'reverb', label: 'Space', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Flanger: {
+      rate: true,
+      knobs: [
+        { key: 'depth', label: 'Depth', min: 0, max: 1, fmt: pctFmt },
+        { key: 'feedback', label: 'Resonance', min: 0, max: 0.92, fmt: pctFmt },
+        { key: 'width', label: 'Stereo', min: 0, max: 1, fmt: pctFmt },
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
   };
 
   let flashTimer = null;
@@ -1479,6 +1561,7 @@
       const p = await apiGet('/api/peaks');
       peaksData = p;
       lastSyncedGen = p.generation;
+      markDirty();
     } catch (err) {
       console.error('peaks error:', err);
     }
@@ -1488,6 +1571,7 @@
     try {
       const p = await apiGet('/api/beat_peaks');
       beatPeaksData = p;
+      markDirty();
     } catch (err) {
       console.error('beat peaks error:', err);
     }
@@ -1519,6 +1603,7 @@
     updateTopBar();
     updateBrushBar();
     updateInspectorIfNeeded(false);
+    markDirty();
   }
 
   function formatChrono(sec) {
@@ -1563,10 +1648,13 @@
     const isPlaying = appState.playing || appState.auditioning;
     elBtnPlay.classList.toggle('playing', isPlaying);
     elBtnPlay.disabled = !appState.has_audio || appState.is_capturing;
-    elPlayLabel.textContent = isPlaying ? 'Stop' : 'Play';
-    elPlayIcon.innerHTML = isPlaying
-      ? '<rect x="1.5" y="1.5" width="7" height="7"></rect>'
-      : '<polygon points="2,1 9,5 2,9"></polygon>';
+    if (lastPlayIconState !== isPlaying) {
+      lastPlayIconState = isPlaying;
+      elPlayLabel.textContent = isPlaying ? 'Stop' : 'Play';
+      elPlayIcon.innerHTML = isPlaying
+        ? '<rect x="1.5" y="1.5" width="7" height="7"></rect>'
+        : '<polygon points="2,1 9,5 2,9"></polygon>';
+    }
 
     elBtnModeSolo.classList.toggle('active', appState.mode === 'Solo');
     elBtnModeSong.classList.toggle('active', appState.mode === 'WithSong');
@@ -1609,14 +1697,16 @@
     elZoomReadout.textContent = Math.round(100 / span) + '%';
   }
 
+  const BRUSH_KEYS = ['1','2','3','4','5','6','7','8','9','0','Q','W','E','R','T','Y','U','I','O','P','A','S','D','F'];
+
   function buildBrushBar() {
     elBrushBar.innerHTML = '';
     meta.effects.forEach((eff, idx) => {
       const btn = document.createElement('button');
       btn.className = 'brush-btn';
       btn.dataset.kind = eff.kind;
-      btn.dataset.keyHint = idx < 9 ? String(idx + 1) : (idx === 9 ? '0' : '');
-      btn.title = eff.name + ' (' + btn.dataset.keyHint + ') — ' + eff.tagline;
+      btn.dataset.keyHint = BRUSH_KEYS[idx] || '';
+      btn.title = eff.name + (btn.dataset.keyHint ? (' (' + btn.dataset.keyHint + ')') : '') + ' — ' + eff.tagline;
       btn.innerHTML =
         '<span class="brush-topbar" style="background:' + eff.color + '"></span>' +
         '<span class="brush-left">' +
@@ -1916,6 +2006,75 @@
       col.appendChild(scaleMod);
       col.appendChild(voiceMod);
       elInspRack.appendChild(col);
+
+      const keyMod = document.createElement('div');
+      keyMod.className = 'matrix-module';
+      keyMod.innerHTML = '<div class="module-caption">Key Lock</div><select class="key-select" data-role="hkey"></select>';
+      const keySel = keyMod.querySelector('[data-role="hkey"]');
+      const keyDefs = [
+        { val: 'Off', lbl: 'Free' }, { val: 'C', lbl: 'C' }, { val: 'Cs', lbl: 'C#' },
+        { val: 'D', lbl: 'D' }, { val: 'Eb', lbl: 'Eb' }, { val: 'E', lbl: 'E' },
+        { val: 'F', lbl: 'F' }, { val: 'Fs', lbl: 'F#' }, { val: 'G', lbl: 'G' },
+        { val: 'Ab', lbl: 'Ab' }, { val: 'A', lbl: 'A' }, { val: 'Bb', lbl: 'Bb' },
+        { val: 'B', lbl: 'B' },
+      ];
+      for (const kd of keyDefs) {
+        const opt = document.createElement('option');
+        opt.value = kd.val;
+        opt.textContent = kd.lbl;
+        keySel.appendChild(opt);
+      }
+      keySel.value = ctx.params.harmony_key || 'Off';
+      keySel.addEventListener('change', () => {
+        const cur = getActiveInspectorContext();
+        commitParamChange(cur, Object.assign({}, cur.params, { harmony_key: keySel.value }), true);
+        syncInspectorValues(getActiveInspectorContext());
+      });
+      elInspRack.appendChild(keyMod);
+    }
+
+    if (spec.riserControls) {
+      hasLeftModule = true;
+      const modeMod = document.createElement('div');
+      modeMod.className = 'matrix-module';
+      modeMod.innerHTML =
+        '<div class="module-caption">Riser Mode</div>' +
+        '<div class="mode-matrix">' +
+          '<button class="matrix-btn" data-riser-mode="lead">Lead-In</button>' +
+          '<button class="matrix-btn" data-riser-mode="region">Sweep</button>' +
+        '</div>';
+      for (const b of modeMod.querySelectorAll('[data-riser-mode]')) {
+        b.style.setProperty('--active-pigment', color);
+        b.addEventListener('click', () => {
+          const cur = getActiveInspectorContext();
+          const isLead = b.dataset.riserMode === 'lead';
+          commitParamChange(cur, Object.assign({}, cur.params, { riser_lead_in: isLead }), true);
+          syncInspectorValues(getActiveInspectorContext());
+        });
+      }
+      elInspRack.appendChild(modeMod);
+    }
+
+    if (spec.spinbackControls) {
+      hasLeftModule = true;
+      const modeMod = document.createElement('div');
+      modeMod.className = 'matrix-module';
+      modeMod.innerHTML =
+        '<div class="module-caption">Deck Mode</div>' +
+        '<div class="mode-matrix">' +
+          '<button class="matrix-btn" data-spin-mode="back">Backspin</button>' +
+          '<button class="matrix-btn" data-spin-mode="scratch">Scratch</button>' +
+        '</div>';
+      for (const b of modeMod.querySelectorAll('[data-spin-mode]')) {
+        b.style.setProperty('--active-pigment', color);
+        b.addEventListener('click', () => {
+          const cur = getActiveInspectorContext();
+          const isScratch = b.dataset.spinMode === 'scratch';
+          commitParamChange(cur, Object.assign({}, cur.params, { spinback_scratch: isScratch }), true);
+          syncInspectorValues(getActiveInspectorContext());
+        });
+      }
+      elInspRack.appendChild(modeMod);
     }
 
     if (spec.tapeCurve) {
@@ -2232,6 +2391,20 @@
       for (const b of elInspRack.querySelectorAll('[data-hscale]')) b.classList.toggle('active', b.dataset.hscale === hs);
       const hv = String(ctx.params.voices || 3);
       for (const b of elInspRack.querySelectorAll('[data-hvoice]')) b.classList.toggle('active', b.dataset.hvoice === hv);
+      const hk = elInspRack.querySelector('[data-role="hkey"]');
+      if (hk && document.activeElement !== hk) hk.value = ctx.params.harmony_key || 'Off';
+    }
+    if (spec.riserControls) {
+      const isLead = ctx.params.riser_lead_in !== false;
+      for (const b of elInspRack.querySelectorAll('[data-riser-mode]')) {
+        b.classList.toggle('active', (b.dataset.riserMode === 'lead') === isLead);
+      }
+    }
+    if (spec.spinbackControls) {
+      const isScratch = !!ctx.params.spinback_scratch;
+      for (const b of elInspRack.querySelectorAll('[data-spin-mode]')) {
+        b.classList.toggle('active', (b.dataset.spinMode === 'scratch') === isScratch);
+      }
     }
     for (const kSpec of spec.knobs) {
       const unit = elInspRack.querySelector('[data-knob-key="' + kSpec.key + '"]');
@@ -2410,6 +2583,7 @@
     viewStart = Math.max(0, ns);
     viewEnd = Math.min(1, ne);
     updateTopBar();
+    markDirty();
   }
 
   function panViewport(deltaFrac) {
@@ -2419,6 +2593,7 @@
     if (ns + span > 1) ns = 1 - span;
     viewStart = Math.max(0, ns);
     viewEnd = Math.min(1, ns + span);
+    markDirty();
   }
 
   function resizeCanvasToParent(canvas, parent) {
@@ -2503,8 +2678,25 @@
         return name + ' · ' + r.params.rate;
       case 'TapeStart':
         return name + ' · ' + Math.round(r.params.start_hold * 100) + '%';
-      case 'Harmonies':
-        return name + ' · ' + (r.params.voices || 3) + 'v ' + (r.params.harmony_scale || 'Minor');
+      case 'Harmonies': {
+        const hk = (r.params.harmony_key && r.params.harmony_key !== 'Off') ? (' ' + r.params.harmony_key.replace('s', '#')) : '';
+        return name + ' · ' + (r.params.voices || 3) + 'v ' + (r.params.harmony_scale || 'Minor') + hk;
+      }
+      case 'Formant':
+        return name + ' · ' + semiFmt(r.params.formant_semitones != null ? r.params.formant_semitones : 0);
+      case 'Shimmer':
+        return name + ' · ' + semiFmt(r.params.pitch_semitones != null ? r.params.pitch_semitones : 12);
+      case 'Freeze':
+        return name + ' · ' + (0.8 + (r.params.reverb != null ? r.params.reverb : 0.62) * 3.0).toFixed(1) + 's';
+      case 'Riser':
+        return (r.params.riser_lead_in !== false ? 'Rise · ' : 'Sweep · ') + '+' + Math.round(r.params.pitch_semitones != null ? r.params.pitch_semitones : 7) + 'st';
+      case 'Spinback':
+        return r.params.spinback_scratch ? ('Scratch · ' + r.params.rate) : (name + ' · ' + Math.round((r.params.drive || 0.65) * 100) + '%');
+      case 'Granular':
+        return name + ' · ' + Math.round(18 + (r.params.duty != null ? r.params.duty : 0.45) * 92) + 'ms';
+      case 'Orbit':
+      case 'Flanger':
+        return name + ' · ' + r.params.rate;
       default:
         return name + ' · ' + Math.round(r.params.mix * 100) + '%';
     }
@@ -2517,19 +2709,24 @@
       return;
     }
 
-    if (appState && (appState.playing || appState.auditioning) && appState.duration_sec > 0) {
+    const isMoving = !!(appState && (appState.playing || appState.auditioning) && appState.duration_sec > 0);
+    if (isMoving) {
       const dt = (nowMs - lastStatePollMs) * 0.001;
       lastStatePollMs = nowMs;
       playheadSec += dt;
       if (playheadSec > appState.duration_sec) {
         playheadSec = playheadSec % appState.duration_sec;
       }
+      needsRedraw = true;
     } else {
       lastStatePollMs = nowMs;
     }
 
-    drawTimeline();
-    drawMinimap();
+    if (needsRedraw || dragOp || minimapDrag) {
+      needsRedraw = false;
+      drawTimeline();
+      drawMinimap();
+    }
     requestAnimationFrame(renderFrame);
   }
 
@@ -2922,6 +3119,32 @@
       }
     }
 
+    if (r.effect === 'Riser' && r.params && r.params.riser_lead_in !== false && !r.bypassed) {
+      const sz = Math.max(0, Math.min(1, r.params.reverb != null ? r.params.reverb : 0.68));
+      const riseSec = 0.65 + sz * 3.10;
+      const sx1 = timeToX(Math.max(0, r.start_sec - riseSec), w);
+      const sx2 = box.x1;
+      if (sx2 > 0 && sx1 < w && sx2 > sx1 + 2) {
+        ctx.fillStyle = hexToRgba(color, 0.18);
+        ctx.beginPath();
+        ctx.moveTo(sx1, box.y + box.h);
+        ctx.lineTo(sx2, box.y + box.h);
+        ctx.lineTo(sx2, box.y + 2);
+        ctx.bezierCurveTo(sx1 + (sx2 - sx1) * 0.72, box.y + box.h * 0.85, sx1 + (sx2 - sx1) * 0.88, box.y + box.h * 0.35, sx1, box.y + box.h);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = hexToRgba(color, 0.82);
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 2]);
+        ctx.beginPath();
+        ctx.moveTo(sx1, box.y + box.h);
+        ctx.bezierCurveTo(sx1 + (sx2 - sx1) * 0.72, box.y + box.h * 0.85, sx1 + (sx2 - sx1) * 0.88, box.y + box.h * 0.35, sx2, box.y + 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
     if (box.x2 < 0 || box.x1 > w) return;
 
     const selected = !isPreview && appState && appState.selected_region_id === r.id;
@@ -3041,7 +3264,7 @@
         sendCmd({ cmd: 'select_region', id: r.id });
       }
       if (hit.edge === 'fade-in' || hit.edge === 'fade-out') {
-        dragOp = { type: hit.edge, region: r, box: hit.box, moved: false, pushedUndo: false, lastSend: 0 };
+        dragOp = { type: hit.edge, region: r, box: hit.box, startX: mx, startY: my, axis: null, moved: false, pushedUndo: false, lastSend: 0 };
       } else if (hit.edge === 'l') {
         dragOp = { type: 'resize-l', region: r, origStart: r.start_sec, origEnd: r.end_sec, width: rect.width, moved: false, pushedUndo: false, lastSend: 0 };
       } else if (hit.edge === 'r') {
@@ -3069,6 +3292,7 @@
         elTimelineCanvas.style.cursor = 'pointer';
         return;
       }
+      const prevHover = hoverRegionId;
       const hit = hitTestRegion(mx, my, rect.width, rect.height);
       if (hit) {
         hoverRegionId = hit.region.id;
@@ -3077,6 +3301,7 @@
         hoverRegionId = null;
         elTimelineCanvas.style.cursor = e.altKey ? 'grab' : 'crosshair';
       }
+      if (prevHover !== hoverRegionId) markDirty();
       return;
     }
 
@@ -3148,11 +3373,19 @@
       const headerH = Math.min(20, box.h * 0.44);
       const envTop = box.y + headerH + 3, envBot = box.y + box.h - 3;
       const envH = Math.max(6, envBot - envTop);
-      const normY = Math.max(0, Math.min(1, (envBot - my) / envH));
-      dragOp.region.gain_db = Math.max(-24, Math.min(12, Math.round((-24 + normY * 36) * 2) / 2));
-      if (dragOp.type === 'fade-in') dragOp.region.fade_in_frac = Math.max(0, Math.min(0.5, (mx - box.x1) / Math.max(1, box.w)));
-      else dragOp.region.fade_out_frac = Math.max(0, Math.min(0.5, (box.x2 - mx) / Math.max(1, box.w)));
+      if (!dragOp.axis) {
+        const dx = Math.abs(mx - dragOp.startX), dy = Math.abs(my - dragOp.startY);
+        if (dx >= 4 || dy >= 4) dragOp.axis = (e.shiftKey || dy > dx * 1.25) ? 'gain' : 'fade';
+      }
+      if (dragOp.axis === 'gain' || e.shiftKey) {
+        const normY = Math.max(0, Math.min(1, (envBot - my) / envH));
+        dragOp.region.gain_db = Math.max(-24, Math.min(12, Math.round((-24 + normY * 36) * 2) / 2));
+      } else {
+        if (dragOp.type === 'fade-in') dragOp.region.fade_in_frac = Math.max(0, Math.min(0.5, (mx - box.x1) / Math.max(1, box.w)));
+        else dragOp.region.fade_out_frac = Math.max(0, Math.min(0.5, (box.x2 - mx) / Math.max(1, box.w)));
+      }
       dragOp.moved = true;
+      markDirty();
       syncInspectorValues(getActiveInspectorContext());
       if (!dragOp.pushedUndo || now - dragOp.lastSend > 35) {
         sendCmd({ cmd: 'update_region_envelope', id: dragOp.region.id, gain_db: dragOp.region.gain_db, fade_in_frac: dragOp.region.fade_in_frac || 0, fade_out_frac: dragOp.region.fade_out_frac || 0, push_undo: !dragOp.pushedUndo });
@@ -3438,7 +3671,7 @@
 
   elZoomOut.addEventListener('click', () => zoomViewport(1.35, 0.5));
   elZoomIn.addEventListener('click', () => zoomViewport(1 / 1.35, 0.5));
-  elZoomFit.addEventListener('click', () => { viewStart = 0; viewEnd = 1; updateTopBar(); });
+  elZoomFit.addEventListener('click', () => { viewStart = 0; viewEnd = 1; updateTopBar(); markDirty(); });
 
   elBtnAudition.addEventListener('click', () => {
     const sel = getSelectedRegion();
@@ -3549,13 +3782,15 @@
       return;
     }
 
-    if (!mod && !e.altKey && meta && e.key >= '0' && e.key <= '9') {
-      const idx = e.key === '0' ? 9 : (parseInt(e.key, 10) - 1);
-      if (meta.effects[idx]) {
+    if (!mod && !e.altKey && meta && e.key.length === 1) {
+      const idx = BRUSH_KEYS.indexOf(e.key.toUpperCase());
+      if (idx >= 0 && meta.effects[idx]) {
         sendCmd({ cmd: 'select_brush', effect: meta.effects[idx].kind });
       }
     }
   });
+
+  window.addEventListener('resize', () => markDirty());
 
   // ── POLLING & BOOTSTRAP ────────────────────────────────────────────
   async function pollLoop() {

@@ -340,8 +340,7 @@ pub fn encode_wav_24bit(left: &[f32], right: &[f32], sample_rate: f32) -> Result
 }
 
 pub fn encode_clip_base64(clip: &AudioClip) -> Option<String> {
-    // Cap embedded DAW preset audio to 300s (5 min) to keep session saving responsive
-    if clip.is_empty() || clip.duration_sec() > 300.0 {
+    if clip.is_empty() || clip.duration_sec() > 90.0 {
         return None;
     }
     encode_wav_24bit(&clip.left, &clip.right, clip.sample_rate)

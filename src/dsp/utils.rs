@@ -1,6 +1,5 @@
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 
-/// Direct Form II Transposed biquad filter with denormal protection.
 #[derive(Debug, Clone)]
 pub struct Biquad {
     b0: f32,
@@ -182,7 +181,6 @@ impl Biquad {
     }
 }
 
-/// Simple one-pole smoother for click-free gate/envelope transitions.
 #[derive(Debug, Clone)]
 pub struct OnePole {
     alpha: f32,
@@ -206,7 +204,6 @@ impl OnePole {
     }
 }
 
-/// Ring-buffer delay line with cubic Hermite fractional interpolation.
 #[derive(Debug, Clone)]
 pub struct FractionalDelay {
     buf: Vec<f32>,
@@ -335,7 +332,6 @@ impl AllpassFilter {
     }
 }
 
-/// Stereo Schroeder/Freeverb-style algorithmic reverb with parallel damped combs + series allpasses.
 #[derive(Debug, Clone)]
 pub struct StereoReverb {
     combs_l: Vec<CombFilter>,
@@ -401,7 +397,333 @@ impl StereoReverb {
     }
 }
 
-/// Phase-locked stereo OLA pitch shifter preserving exact input length.
+pub fn fft_in_place(re: &mut [f32], im: &mut [f32], inverse: bool) {
+    let n = re.len();
+    if n <= 1 || n != im.len() || !n.is_power_of_two() {
+        return;
+    }
+
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while (j & bit) != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+
+    let sign = if inverse { 1.0_f32 } else { -1.0_f32 };
+    let mut len = 2usize;
+    while len <= n {
+        let half = len >> 1;
+        let ang = sign * TAU / (len as f32);
+        let wlen_re = ang.cos();
+        let wlen_im = ang.sin();
+        let mut i = 0usize;
+        while i < n {
+            let mut w_re = 1.0_f32;
+            let mut w_im = 0.0_f32;
+            for k in 0..half {
+                let u_re = re[i + k];
+                let u_im = im[i + k];
+                let v_re = re[i + k + half] * w_re - im[i + k + half] * w_im;
+                let v_im = re[i + k + half] * w_im + im[i + k + half] * w_re;
+                re[i + k] = u_re + v_re;
+                im[i + k] = u_im + v_im;
+                re[i + k + half] = u_re - v_re;
+                im[i + k + half] = u_im - v_im;
+                let next_re = w_re * wlen_re - w_im * wlen_im;
+                let next_im = w_re * wlen_im + w_im * wlen_re;
+                w_re = next_re;
+                w_im = next_im;
+            }
+            i += len;
+        }
+        len <<= 1;
+    }
+
+    if inverse {
+        let inv_n = 1.0 / (n as f32);
+        for i in 0..n {
+            re[i] *= inv_n;
+            im[i] *= inv_n;
+        }
+    }
+}
+
+pub fn cepstral_formant_shift(
+    in_l: &[f32],
+    in_r: &[f32],
+    sample_rate: f32,
+    semitones: f32,
+) -> (Vec<f32>, Vec<f32>) {
+    let n = in_l.len().min(in_r.len());
+    if n == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    if semitones.abs() < 0.02 {
+        return (in_l[..n].to_vec(), in_r[..n].to_vec());
+    }
+
+    let sr = sample_rate.max(8000.0);
+    let fft_size: usize = 1024;
+    let half = fft_size / 2;
+    let hop = fft_size / 4;
+    let alpha = 2.0_f32.powf(semitones.clamp(-12.0, 12.0) / 12.0);
+    let lifter_cut = ((sr / 580.0).round() as usize).clamp(14, half / 2);
+
+    let mut hann = vec![0.0_f32; fft_size];
+    for i in 0..fft_size {
+        hann[i] = 0.5 * (1.0 - (TAU * i as f32 / fft_size as f32).cos());
+    }
+
+    let mut out_l = vec![0.0_f32; n];
+    let mut out_r = vec![0.0_f32; n];
+    let mut acc_w = vec![0.0_f32; n];
+
+    let mut re_l = vec![0.0_f32; fft_size];
+    let mut im_l = vec![0.0_f32; fft_size];
+    let mut re_r = vec![0.0_f32; fft_size];
+    let mut im_r = vec![0.0_f32; fft_size];
+    let mut cep_re = vec![0.0_f32; fft_size];
+    let mut cep_im = vec![0.0_f32; fft_size];
+    let mut gains = vec![1.0_f32; half + 1];
+
+    let mut pos: isize = -(half as isize);
+    while pos < n as isize {
+        for k in 0..fft_size {
+            let idx = pos + k as isize;
+            let w = hann[k];
+            if idx >= 0 && (idx as usize) < n {
+                re_l[k] = in_l[idx as usize] * w;
+                re_r[k] = in_r[idx as usize] * w;
+            } else {
+                re_l[k] = 0.0;
+                re_r[k] = 0.0;
+            }
+            im_l[k] = 0.0;
+            im_r[k] = 0.0;
+        }
+
+        fft_in_place(&mut re_l, &mut im_l, false);
+        fft_in_place(&mut re_r, &mut im_r, false);
+
+        for k in 0..=half {
+            let p_l = re_l[k] * re_l[k] + im_l[k] * im_l[k];
+            let p_r = re_r[k] * re_r[k] + im_r[k] * im_r[k];
+            let mag = (0.5 * (p_l + p_r)).sqrt();
+            let lm = (mag + 1e-5).ln();
+            cep_re[k] = lm;
+            cep_im[k] = 0.0;
+            if k > 0 && k < half {
+                cep_re[fft_size - k] = lm;
+                cep_im[fft_size - k] = 0.0;
+            }
+        }
+
+        fft_in_place(&mut cep_re, &mut cep_im, true);
+
+        for q in 0..fft_size {
+            let dist = q.min(fft_size - q);
+            let w = if dist < lifter_cut {
+                let t = dist as f32 / lifter_cut as f32;
+                0.5 * (1.0 + (PI * t).cos())
+            } else {
+                0.0
+            };
+            cep_re[q] *= w;
+            cep_im[q] = 0.0;
+        }
+
+        fft_in_place(&mut cep_re, &mut cep_im, false);
+
+        gains[0] = 1.0;
+        for k in 1..=half {
+            let src_f = ((k as f32) / alpha).clamp(1.0, half as f32);
+            let idx0 = (src_f.floor() as usize).min(half);
+            let idx1 = (idx0 + 1).min(half);
+            let frac = src_f - idx0 as f32;
+            let warped = cep_re[idx0] * (1.0 - frac) + cep_re[idx1] * frac;
+            let orig = cep_re[k];
+            let diff = (warped - orig).clamp(-1.85, 1.85);
+            gains[k] = diff.exp();
+        }
+
+        for k in 0..=half {
+            let g = gains[k];
+            re_l[k] *= g;
+            im_l[k] *= g;
+            re_r[k] *= g;
+            im_r[k] *= g;
+            if k > 0 && k < half {
+                let m = fft_size - k;
+                re_l[m] *= g;
+                im_l[m] *= g;
+                re_r[m] *= g;
+                im_r[m] *= g;
+            }
+        }
+
+        fft_in_place(&mut re_l, &mut im_l, true);
+        fft_in_place(&mut re_r, &mut im_r, true);
+
+        for k in 0..fft_size {
+            let idx = pos + k as isize;
+            if idx >= 0 && (idx as usize) < n {
+                let u = idx as usize;
+                let w = hann[k];
+                out_l[u] += re_l[k] * w;
+                out_r[u] += re_r[k] * w;
+                acc_w[u] += w * w;
+            }
+        }
+
+        pos += hop as isize;
+    }
+
+    for i in 0..n {
+        let w = acc_w[i];
+        if w > 1e-4 {
+            out_l[i] /= w;
+            out_r[i] /= w;
+        } else {
+            out_l[i] = in_l[i];
+            out_r[i] = in_r[i];
+        }
+    }
+
+    (out_l, out_r)
+}
+
+pub fn detect_pitch_hz(mono: &[f32], sample_rate: f32) -> Option<f32> {
+    let n = mono.len();
+    let sr = sample_rate.max(8000.0);
+    let min_lag = ((sr / 880.0).floor() as usize).max(8);
+    let max_lag = ((sr / 75.0).ceil() as usize).min(n / 2);
+    if max_lag <= min_lag + 4 || n < max_lag * 2 {
+        return None;
+    }
+
+    let mut energy = 0.0_f32;
+    for &s in mono {
+        energy += s * s;
+    }
+    let rms = (energy / n as f32).sqrt();
+    if rms < 0.006 {
+        return None;
+    }
+
+    let half_w = n - max_lag;
+    let mut diff = vec![0.0_f32; max_lag + 1];
+    for tau in 1..=max_lag {
+        let mut sum = 0.0_f32;
+        for j in 0..half_w {
+            let d = mono[j] - mono[j + tau];
+            sum += d * d;
+        }
+        diff[tau] = sum;
+    }
+
+    let mut cmnd = vec![1.0_f32; max_lag + 1];
+    let mut running = 0.0_f32;
+    for tau in 1..=max_lag {
+        running += diff[tau];
+        cmnd[tau] = if running > 1e-9 {
+            diff[tau] * (tau as f32) / running
+        } else {
+            1.0
+        };
+    }
+
+    let mut best_tau = None;
+    let mut tau = min_lag;
+    while tau < max_lag {
+        if cmnd[tau] < 0.18 {
+            while tau + 1 < max_lag && cmnd[tau + 1] < cmnd[tau] {
+                tau += 1;
+            }
+            best_tau = Some(tau);
+            break;
+        }
+        tau += 1;
+    }
+
+    let tau_idx = match best_tau {
+        Some(t) => t,
+        None => {
+            let mut min_v = f32::INFINITY;
+            let mut min_i = 0usize;
+            for t in min_lag..max_lag {
+                if cmnd[t] < min_v {
+                    min_v = cmnd[t];
+                    min_i = t;
+                }
+            }
+            if min_v < 0.32 && min_i > 0 {
+                min_i
+            } else {
+                return None;
+            }
+        }
+    };
+
+    let better_tau = if tau_idx > 1 && tau_idx + 1 <= max_lag {
+        let s0 = cmnd[tau_idx - 1];
+        let s1 = cmnd[tau_idx];
+        let s2 = cmnd[tau_idx + 1];
+        let denom = 2.0 * (2.0 * s1 - s2 - s0);
+        if denom.abs() > 1e-6 {
+            tau_idx as f32 + (s2 - s0) / denom
+        } else {
+            tau_idx as f32
+        }
+    } else {
+        tau_idx as f32
+    };
+
+    if better_tau > 1.0 {
+        Some(sr / better_tau)
+    } else {
+        None
+    }
+}
+
+pub fn diatonic_voice_intervals(
+    detected_hz: f32,
+    key_root: i32,
+    scale_degrees: &[i32; 7],
+) -> [f32; 4] {
+    let midi = 69.0 + 12.0 * (detected_hz.max(40.0) / 440.0).log2();
+    let midi_i = midi.round() as i32;
+    let rel_pc = (midi_i - key_root).rem_euclid(12);
+
+    let mut best_deg = 0usize;
+    let mut best_dist = 99i32;
+    for (idx, &deg_pc) in scale_degrees.iter().enumerate() {
+        let d = (rel_pc - deg_pc).abs();
+        let circ = d.min(12 - d);
+        if circ < best_dist {
+            best_dist = circ;
+            best_deg = idx;
+        }
+    }
+
+    let step_semitones = |deg_offset: isize| -> f32 {
+        let raw = best_deg as isize + deg_offset;
+        let oct_shift = raw.div_euclid(7) as i32;
+        let target_deg = raw.rem_euclid(7) as usize;
+        let target_rel = scale_degrees[target_deg] + oct_shift * 12;
+        (target_rel - scale_degrees[best_deg]) as f32
+    };
+
+    [step_semitones(2), step_semitones(4), 12.0, -12.0]
+}
+
 pub fn ola_pitch_shift(
     in_l: &[f32],
     in_r: &[f32],
@@ -503,7 +825,6 @@ pub fn ola_pitch_shift(
     (out_l, out_r)
 }
 
-/// Transparent soft-clipper: linear below 0.85, smoothly saturates toward +-0.99.
 #[inline]
 pub fn soft_clip(x: f32) -> f32 {
     if !x.is_finite() {
@@ -518,7 +839,6 @@ pub fn soft_clip(x: f32) -> f32 {
     }
 }
 
-/// Raised-cosine fade-in / fade-out envelope in [0.0, 1.0].
 #[inline]
 pub fn crossfade_gain(pos: usize, len: usize, fade_samples: usize) -> f32 {
     if fade_samples == 0 || len == 0 {
@@ -537,7 +857,6 @@ pub fn crossfade_gain(pos: usize, len: usize, fade_samples: usize) -> f32 {
     }
 }
 
-/// Fast deterministic xorshift64 PRNG for repeatable lo-fi phone crackle / noise.
 #[derive(Debug, Clone)]
 pub struct FastRng {
     state: u64,
@@ -564,5 +883,10 @@ impl FastRng {
     pub fn next_f32_bipolar(&mut self) -> f32 {
         let u = (self.next_u64() >> 40) as f32 / ((1_u32 << 24) as f32);
         u * 2.0 - 1.0
+    }
+
+    #[inline]
+    pub fn next_f32_unipolar(&mut self) -> f32 {
+        (self.next_u64() >> 40) as f32 / ((1_u32 << 24) as f32)
     }
 }

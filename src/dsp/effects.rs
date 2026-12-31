@@ -1,7 +1,8 @@
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, SQRT_2, TAU};
 
 use crate::dsp::utils::{
-    crossfade_gain, ola_pitch_shift, read_interpolated, soft_clip, Biquad, FastRng,
+    cepstral_formant_shift, crossfade_gain, detect_pitch_hz, diatonic_voice_intervals,
+    fft_in_place, ola_pitch_shift, read_interpolated, soft_clip, Biquad, FastRng,
     FractionalDelay, OnePole, StereoReverb,
 };
 use crate::model::{DirtType, EffectParams, EffectRegion, EffectType};
@@ -21,11 +22,19 @@ struct RegionWetResult {
     additive_in_region: bool,
 }
 
-/// Renders all active (non-bypassed) effect regions onto a copy of the source clip.
 pub fn render_timeline(
     source: &AudioClip,
     regions: &[EffectRegion],
     bpm: f64,
+) -> RenderedBuffers {
+    render_timeline_internal(source, regions, bpm, true)
+}
+
+fn render_timeline_internal(
+    source: &AudioClip,
+    regions: &[EffectRegion],
+    bpm: f64,
+    apply_clip: bool,
 ) -> RenderedBuffers {
     let sr = source.sample_rate.max(8000.0);
     let src_len = source.len();
@@ -56,11 +65,12 @@ pub fn render_timeline(
             total_len = total_len.max(end_s + tail_samples);
         }
     }
-    let max_total = src_len + (sr * 5.0) as usize;
+    let max_total = src_len + (sr * 6.0) as usize;
     total_len = total_len.min(max_total);
 
     let mut out_l = vec![0.0_f32; total_len];
     let mut out_r = vec![0.0_f32; total_len];
+    let mut touched = vec![false; total_len];
     out_l[..src_len].copy_from_slice(&source.left[..src_len]);
     out_r[..src_len].copy_from_slice(&source.right[..src_len]);
 
@@ -92,12 +102,45 @@ pub fn render_timeline(
         };
 
         if region.effect == EffectType::Stutter && params.stutter_lead_in {
-            apply_stutter_lead_in(&mut out_l, &mut out_r, start, end, sr, safe_bpm, &params, reg_gain);
+            apply_stutter_lead_in(
+                &mut out_l,
+                &mut out_r,
+                &mut touched,
+                start,
+                end,
+                sr,
+                safe_bpm,
+                &params,
+                reg_gain,
+            );
             continue;
         }
 
         if region.effect == EffectType::BackVerb {
-            apply_back_verb(&mut out_l, &mut out_r, start, end, sr, &params, reg_gain);
+            apply_back_verb(
+                &mut out_l,
+                &mut out_r,
+                &mut touched,
+                start,
+                end,
+                sr,
+                &params,
+                reg_gain,
+            );
+            continue;
+        }
+
+        if region.effect == EffectType::Riser && params.riser_lead_in {
+            apply_riser_lead_in(
+                &mut out_l,
+                &mut out_r,
+                &mut touched,
+                start,
+                end,
+                sr,
+                &params,
+                reg_gain,
+            );
             continue;
         }
 
@@ -122,6 +165,14 @@ pub fn render_timeline(
             EffectType::TapeStart => render_tape_start(slice_l, slice_r, sr, &params),
             EffectType::Harmonies => render_harmonies(slice_l, slice_r, sr, &params),
             EffectType::Glitch => render_glitch_v1(slice_l, slice_r, sr, safe_bpm, &params),
+            EffectType::Formant => render_formant(slice_l, slice_r, sr, &params),
+            EffectType::Shimmer => render_shimmer(slice_l, slice_r, sr, &params),
+            EffectType::Freeze => render_freeze(slice_l, slice_r, sr, region.id, &params),
+            EffectType::Riser => render_riser(slice_l, slice_r, sr, &params),
+            EffectType::Spinback => render_spinback(slice_l, slice_r, sr, safe_bpm, &params),
+            EffectType::Granular => render_granular(slice_l, slice_r, sr, region.id, &params),
+            EffectType::Orbit => render_orbit(slice_l, slice_r, sr, safe_bpm, start, &params),
+            EffectType::Flanger => render_flanger(slice_l, slice_r, sr, safe_bpm, start, &params),
         };
 
         let mix = params.mix.clamp(0.0, 1.0);
@@ -151,6 +202,7 @@ pub fn render_timeline(
                 out_l[start + i] = dry_l * (1.0 - m) + res.wet_l[i] * m;
                 out_r[start + i] = dry_r * (1.0 - m) + res.wet_r[i] * m;
             }
+            touched[start + i] = true;
         }
 
         if !res.tail_l.is_empty() && end < total_len {
@@ -165,13 +217,18 @@ pub fn render_timeline(
                 };
                 out_l[end + i] += res.tail_l[i] * mix * reg_gain * end_fade;
                 out_r[end + i] += res.tail_r[i] * mix * reg_gain * end_fade;
+                touched[end + i] = true;
             }
         }
     }
 
-    for i in 0..total_len {
-        out_l[i] = soft_clip(out_l[i]);
-        out_r[i] = soft_clip(out_r[i]);
+    if apply_clip {
+        for i in 0..total_len {
+            if touched[i] {
+                out_l[i] = soft_clip(out_l[i]);
+                out_r[i] = soft_clip(out_r[i]);
+            }
+        }
     }
 
     RenderedBuffers {
@@ -181,7 +238,7 @@ pub fn render_timeline(
     }
 }
 
-fn estimate_tail_secs(region: &EffectRegion, bpm: f64) -> f64 {
+pub fn estimate_tail_secs(region: &EffectRegion, bpm: f64) -> f64 {
     let p = &region.params;
     match region.effect {
         EffectType::Throw => {
@@ -196,13 +253,25 @@ fn estimate_tail_secs(region: &EffectRegion, bpm: f64) -> f64 {
             let rev_tail = if p.reverb > 0.02 { 2.2 } else { 0.0 };
             delay_tail.max(rev_tail)
         }
+        EffectType::Shimmer => (1.8 + p.reverb as f64 * 2.8 + p.feedback as f64 * 1.2).min(5.2),
+        EffectType::Freeze => (0.8 + p.reverb as f64 * 3.2).min(4.2),
+        EffectType::Riser => {
+            if p.riser_lead_in {
+                0.0
+            } else {
+                (0.6 + p.reverb as f64 * 1.6).min(2.4)
+            }
+        }
         EffectType::Stutter
         | EffectType::Deep
         | EffectType::High
         | EffectType::Reverse
         | EffectType::Underwater
         | EffectType::Halftime
-        | EffectType::Harmonies => {
+        | EffectType::Harmonies
+        | EffectType::Formant
+        | EffectType::Granular
+        | EffectType::Orbit => {
             if p.reverb > 0.02 {
                 (1.1 + p.reverb as f64 * 2.0).min(3.4)
             } else {
@@ -213,12 +282,10 @@ fn estimate_tail_secs(region: &EffectRegion, bpm: f64) -> f64 {
     }
 }
 
-/// 1a. Stutter Lead-In ("S-s-so"): captures the opening vocal syllable inside [start..end]
-/// and places `repeats` tempo-synced hits leading directly INTO `start` while keeping the
-/// original word intact on the beat. Supports Fade In ramp, stereo Pan, Level (mix), and Reverb.
 fn apply_stutter_lead_in(
     out_l: &mut [f32],
     out_r: &mut [f32],
+    touched: &mut [bool],
     start: usize,
     end: usize,
     sr: f32,
@@ -237,7 +304,6 @@ fn apply_stutter_lead_in(
     let repeats = (params.repeats as usize).clamp(1, 8);
     let pre_total = repeats * slice_len;
 
-    // Copy the source syllable slice (using smart onset detection so silence is never stuttered)
     let grab_len = slice_len.min(reg_len);
     let onset_off = find_stutter_slice_offset(&out_l[start..end], &out_r[start..end], grab_len);
     let src_start = start + onset_off;
@@ -258,10 +324,9 @@ fn apply_stutter_lead_in(
     let level = params.mix.clamp(0.0, 1.0) * reg_gain;
     let fade_in_amt = params.fade_in.clamp(0.0, 1.0);
     let pan = params.pan.clamp(-1.0, 1.0);
-    // Constant-power pan law
-    let pan_angle = (pan + 1.0) * 0.25 * std::f32::consts::PI;
-    let pan_l = pan_angle.cos() * std::f32::consts::SQRT_2;
-    let pan_r = pan_angle.sin() * std::f32::consts::SQRT_2;
+    let pan_angle = (pan + 1.0) * 0.25 * PI;
+    let pan_l = pan_angle.cos() * SQRT_2;
+    let pan_r = pan_angle.sin() * SQRT_2;
 
     let rev_amt = params.reverb.clamp(0.0, 1.0);
     let tail_len = if rev_amt > 0.01 {
@@ -279,10 +344,7 @@ fn apply_stutter_lead_in(
     let mut lp_l = Biquad::lowpass(sr, cutoff, 0.707);
     let mut lp_r = Biquad::lowpass(sr, cutoff, 0.707);
 
-    // Render the `repeats` pre-hits leading right into `start`
     for rep in 0..repeats {
-        // Crescendo gain curve controlled by Fade In:
-        // At fade_in = 0 -> all hits equal; at fade_in = 1 -> swells strongly into the word.
         let t_rep = (rep as f32 + 1.0) / (repeats as f32 + 0.35);
         let ramp = 1.0 - fade_in_amt + fade_in_amt * (t_rep * t_rep);
         let hit_gain = level * ramp;
@@ -309,7 +371,6 @@ fn apply_stutter_lead_in(
         }
     }
 
-    // Optional stereo vocal reverb on the pre-stutter hits + ring-out tail over the word
     if rev_amt > 0.01 {
         let mut rev = StereoReverb::new(sr);
         let mut rev_hp_l = Biquad::highpass(sr, 220.0, 0.707);
@@ -330,7 +391,6 @@ fn apply_stutter_lead_in(
         }
     }
 
-    // Mix rendered pre-stutter + reverb tail onto the timeline starting at `start - pre_total`
     let write_origin = start as isize - pre_total as isize;
     for i in 0..render_len {
         let dst = write_origin + i as isize;
@@ -341,7 +401,6 @@ fn apply_stutter_lead_in(
         if dst_u >= total_len {
             break;
         }
-        // Subtle fade-out at the very end of reverb tail
         let tail_fade = if tail_len > 64 && i >= render_len.saturating_sub(512) {
             (render_len - 1 - i) as f32 / 512.0
         } else {
@@ -349,11 +408,10 @@ fn apply_stutter_lead_in(
         };
         out_l[dst_u] += wet_l[i] * tail_fade;
         out_r[dst_u] += wet_r[i] * tail_fade;
+        touched[dst_u] = true;
     }
 }
 
-/// 1. Stutter: BPM-synced rhythmic slice repeat with smart onset capture, guaranteed
-/// tempo-synced repeats, crisp duty gate, progressive decay, and logarithmic tone filter.
 fn render_stutter(
     in_l: &[f32],
     in_r: &[f32],
@@ -372,8 +430,6 @@ fn render_stutter(
         };
     }
 
-    // Compute exact BPM-synced slice length, halving in powers of 2 if the painted region
-    // is shorter than 2 slices so the stutter ALWAYS repeats musically inside the region.
     let mut slice_len = (params.rate.duration_secs(bpm) * sr as f64).round() as usize;
     slice_len = slice_len.max(64);
     while slice_len > n / 2 && slice_len > 128 {
@@ -385,13 +441,9 @@ fn render_stutter(
         .round()
         .clamp(16.0, slice_len as f32) as usize;
 
-    // Crisp attack / release fades inside each slice to eliminate clicks while staying punchy
     let fade_in = ((0.0025 * sr) as usize).clamp(8, (gate_len / 4).max(8));
     let fade_out = ((0.005 * sr) as usize).clamp(12, (gate_len / 3).max(12));
 
-    // Smart onset detection: if the very start of the region is silent/breath before a vocal
-    // syllable, automatically latch onto the first audible slice inside the region so Stutter
-    // never repeats silence.
     let src_offset = find_stutter_slice_offset(in_l, in_r, slice_len);
 
     let use_filter = params.tone < 0.97;
@@ -442,7 +494,6 @@ fn render_stutter(
         };
     }
 
-    // Lush stereo vocal reverb across the repeating slices + smooth ring-out tail
     let tail_len = ((1.1 + rev_amt * 2.0) * sr) as usize;
     let mut tail_l = vec![0.0_f32; tail_len];
     let mut tail_r = vec![0.0_f32; tail_len];
@@ -486,12 +537,12 @@ fn asym_slice_env(pos: usize, len: usize, fade_in: usize, fade_out: usize) -> f3
     let mut g = 1.0_f32;
     if fade_in > 0 && pos < fade_in {
         let t = pos as f32 / fade_in as f32;
-        g *= 0.5 * (1.0 - (std::f32::consts::PI * t).cos());
+        g *= 0.5 * (1.0 - (PI * t).cos());
     }
     if fade_out > 0 && pos + fade_out >= len {
         let rem = len.saturating_sub(1).saturating_sub(pos);
         let t = rem as f32 / fade_out as f32;
-        g *= 0.5 * (1.0 - (std::f32::consts::PI * t).cos());
+        g *= 0.5 * (1.0 - (PI * t).cos());
     }
     g
 }
@@ -536,7 +587,6 @@ fn find_stutter_slice_offset(in_l: &[f32], in_r: &[f32], slice_len: usize) -> us
         pos += hop;
     }
 
-    // If the beginning already has strong audio, lock strictly to 0 for exact timing.
     if first_rms >= peak_rms * 0.28 && first_rms >= 0.008 {
         return 0;
     }
@@ -544,7 +594,6 @@ fn find_stutter_slice_offset(in_l: &[f32], in_r: &[f32], slice_len: usize) -> us
         return 0;
     }
 
-    // Otherwise latch onto the first audible onset reaching 45% of peak RMS.
     let thresh = (peak_rms * 0.45).max(0.01);
     let mut scan = hop;
     while scan <= max_offset {
@@ -556,7 +605,6 @@ fn find_stutter_slice_offset(in_l: &[f32], in_r: &[f32], slice_len: usize) -> us
     peak_offset
 }
 
-/// 2. Throw: BPM-synced ping-pong dub delay with filtered feedback + stereo reverb tail.
 fn render_throw(
     in_l: &[f32],
     in_r: &[f32],
@@ -656,7 +704,6 @@ fn render_throw(
     }
 }
 
-/// 3 & 4. Deep / High: Phase-locked OLA pitch shifter + tonal EQ + optional stereo reverb tail.
 fn render_pitch_effect(
     in_l: &[f32],
     in_r: &[f32],
@@ -733,7 +780,6 @@ fn render_pitch_effect(
     }
 }
 
-/// 5. Chop: Tempo-synced smoothed rhythmic gate locked to the timeline beat grid.
 fn render_chop(
     in_l: &[f32],
     in_r: &[f32],
@@ -769,7 +815,6 @@ fn render_chop(
     }
 }
 
-/// 6. Dirt: 4 distinct saturation / grit engines (Tube, Tape, Crush, Fuzz).
 fn render_dirt(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) -> RegionWetResult {
     let n = in_l.len();
     let drive = params.drive.clamp(0.0, 1.0);
@@ -780,6 +825,8 @@ fn render_dirt(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) -> Re
     let mut lp_r = Biquad::lowpass(sr, lp_freq, 0.72);
     let mut dc_l = Biquad::highpass(sr, 28.0, 0.707);
     let mut dc_r = Biquad::highpass(sr, 28.0, 0.707);
+    let mut aa_l = Biquad::lowpass(sr * 2.0, sr * 0.42, 0.707);
+    let mut aa_r = Biquad::lowpass(sr * 2.0, sr * 0.42, 0.707);
 
     let mut wet_l = vec![0.0_f32; n];
     let mut wet_r = vec![0.0_f32; n];
@@ -788,44 +835,51 @@ fn render_dirt(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) -> Re
     let quant_levels = (2.0_f32).powf(14.0 - drive * 10.5);
     let mut hold_l = 0.0_f32;
     let mut hold_r = 0.0_f32;
+    let mut prev_l = if n > 0 { in_l[0] } else { 0.0 };
+    let mut prev_r = if n > 0 { in_r[0] } else { 0.0 };
 
-    for i in 0..n {
-        let (sl, sr_s) = match params.dirt_type {
+    let shape_sample = |x: f32, dt: DirtType| -> f32 {
+        match dt {
             DirtType::Tube => {
                 let pre = 1.4 + drive * 11.0;
-                let shape = |x: f32| {
-                    let g = x * pre;
-                    let asym = g + 0.18 * g * g.abs().min(2.0);
-                    (asym.tanh()) * (1.0 / (1.0 + drive * 0.45))
-                };
-                (shape(in_l[i]), shape(in_r[i]))
+                let g = x * pre;
+                let asym = g + 0.18 * g * g.abs().min(2.0);
+                asym.tanh() * (1.0 / (1.0 + drive * 0.45))
             }
             DirtType::Tape => {
                 let pre = 1.2 + drive * 7.5;
-                let shape = |x: f32| {
-                    let g = x * pre;
-                    let sat = (2.0 / std::f32::consts::PI) * (g * 1.45).atan();
-                    sat * (1.0 / (1.0 + drive * 0.25))
-                };
-                (shape(in_l[i]), shape(in_r[i]))
-            }
-            DirtType::Crush => {
-                if i % crush_step.max(1) == 0 {
-                    hold_l = (in_l[i] * quant_levels).round() / quant_levels;
-                    hold_r = (in_r[i] * quant_levels).round() / quant_levels;
-                }
-                (hold_l, hold_r)
+                let g = x * pre;
+                let sat = (2.0 / PI) * (g * 1.45).atan();
+                sat * (1.0 / (1.0 + drive * 0.25))
             }
             DirtType::Fuzz => {
                 let pre = 2.5 + drive * 24.0;
-                let shape = |x: f32| {
-                    let g = x * pre;
-                    let clipped = (g + 0.12 * g.abs()).clamp(-1.0, 1.0);
-                    let smooth = clipped - (clipped * clipped * clipped) * 0.15;
-                    smooth * 0.72
-                };
-                (shape(in_l[i]), shape(in_r[i]))
+                let g = x * pre;
+                let clipped = (g + 0.12 * g.abs()).clamp(-1.0, 1.0);
+                let smooth = clipped - (clipped * clipped * clipped) * 0.15;
+                smooth * 0.72
             }
+            DirtType::Crush => x,
+        }
+    };
+
+    for i in 0..n {
+        let (sl, sr_s) = if params.dirt_type == DirtType::Crush {
+            if i % crush_step.max(1) == 0 {
+                hold_l = (in_l[i] * quant_levels).round() / quant_levels;
+                hold_r = (in_r[i] * quant_levels).round() / quant_levels;
+            }
+            (hold_l, hold_r)
+        } else {
+            let mid_l = 0.5 * (prev_l + in_l[i]);
+            let mid_r = 0.5 * (prev_r + in_r[i]);
+            prev_l = in_l[i];
+            prev_r = in_r[i];
+            let _ = aa_l.process(shape_sample(mid_l, params.dirt_type));
+            let _ = aa_r.process(shape_sample(mid_r, params.dirt_type));
+            let out_l = aa_l.process(shape_sample(in_l[i], params.dirt_type));
+            let out_r = aa_r.process(shape_sample(in_r[i], params.dirt_type));
+            (out_l, out_r)
         };
 
         wet_l[i] = lp_l.process(dc_l.process(sl));
@@ -841,7 +895,6 @@ fn render_dirt(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) -> Re
     }
 }
 
-/// 7. Phone: Lo-fi telephone bandpass filter + carbon-mic drive + deterministic crackle.
 fn render_phone(
     in_l: &[f32],
     in_r: &[f32],
@@ -898,7 +951,6 @@ fn render_phone(
     }
 }
 
-/// 8. Doubler: Haas stereo delay widening + opposing slow LFO micro-detune chorus.
 fn render_doubler(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) -> RegionWetResult {
     let n = in_l.len();
     let width = params.width.clamp(0.0, 1.0);
@@ -952,7 +1004,6 @@ fn render_doubler(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) ->
     }
 }
 
-/// 9. TapeStop: Hold + bend deceleration curve with cubic resampling and speed-linked darkening.
 fn render_tape_stop(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) -> RegionWetResult {
     let n = in_l.len();
     let hold = params.start_hold.clamp(0.0, 0.85) as f64;
@@ -1003,7 +1054,6 @@ fn render_tape_stop(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) 
     }
 }
 
-/// 10. Reverse: Time-flipped slice with anti-click crossfade, tone tilt, and optional reverb bloom.
 fn render_reverse(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) -> RegionWetResult {
     let n = in_l.len();
     let fade = ((0.014 * sr) as usize).min(n / 4).max(8);
@@ -1058,13 +1108,10 @@ fn render_reverse(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) ->
     }
 }
 
-/// 11. BackVerb: Classic studio reverse-reverb swell ("shhhh-WOOOSH-WORD").
-/// Captures the opening syllable of [start..end], reverses it, feeds it through a lush stereo
-/// reverb, reverses the resulting wet tail, and mixes it right BEFORE `start` so it swells
-/// directly into the intact vocal on the beat.
 fn apply_back_verb(
     out_l: &mut [f32],
     out_r: &mut [f32],
+    touched: &mut [bool],
     start: usize,
     end: usize,
     sr: f32,
@@ -1077,9 +1124,9 @@ fn apply_back_verb(
     }
 
     let reg_len = end - start;
-    // Capture up to 0.65s of the opening syllable for a clean, focused vocal swell
     let grab_len = reg_len.min(((0.65 * sr) as usize).max(64));
-    let onset_off = find_stutter_slice_offset(&out_l[start..end], &out_r[start..end], grab_len.min(reg_len));
+    let onset_off =
+        find_stutter_slice_offset(&out_l[start..end], &out_r[start..end], grab_len.min(reg_len));
     let src_start = start + onset_off;
     let src_end = (src_start + grab_len).min(end);
     let src_n = src_end.saturating_sub(src_start);
@@ -1087,13 +1134,11 @@ fn apply_back_verb(
         return;
     }
 
-    // Swell duration controlled by `reverb` (0.45s to 2.85s)
     let size = params.reverb.clamp(0.0, 1.0);
     let swell_sec = 0.45 + (size as f64) * 2.40;
     let swell_len = (swell_sec * sr as f64).round() as usize;
     let work_len = src_n + swell_len;
 
-    // 1. Reverse the captured syllable with gentle fades
     let fade = ((0.012 * sr) as usize).min(src_n / 4).max(8);
     let mut rev_in_l = vec![0.0_f32; src_n];
     let mut rev_in_r = vec![0.0_f32; src_n];
@@ -1104,7 +1149,6 @@ fn apply_back_verb(
         rev_in_r[i] = out_r[idx] * env;
     }
 
-    // 2. Run reversed syllable through stereo reverb + highpass/lowpass shaping
     let mut reverb = StereoReverb::new(sr);
     let hp_freq = 180.0 + (1.0 - params.tone.clamp(0.0, 1.0)) * 140.0;
     let lp_freq = 1400.0 + params.tone.clamp(0.0, 1.0) * 14600.0;
@@ -1130,11 +1174,9 @@ fn apply_back_verb(
         wet_r[i] = lp_r.process(hp_r.process(rr));
     }
 
-    // 3. Reverse the wet reverb tail so it swells UP to a peak at `start`
     let width = params.width.clamp(0.0, 1.0);
     let level = params.mix.clamp(0.0, 1.0) * 1.15 * reg_gain;
 
-    // Extract the `swell_len` samples right after the reversed syllable peak
     let tail_slice_start = src_n.min(work_len.saturating_sub(1));
     let avail = work_len.saturating_sub(tail_slice_start).min(swell_len);
     if avail < 16 {
@@ -1155,36 +1197,32 @@ fn apply_back_verb(
             break;
         }
 
-        // Reverse read from the end of the reverb tail back toward the syllable peak
         let src_i = tail_slice_start + (avail - 1 - i);
         let raw_l = wet_l[src_i];
         let raw_r = wet_r[src_i];
 
-        // Mid-Side stereo width control
         let mid = 0.5 * (raw_l + raw_r);
         let side = 0.5 * (raw_l - raw_r) * (width * 1.5);
         let l = mid + side;
         let r = mid - side;
 
-        // Smooth fade-in at the quiet start of the swell + crisp anti-click micro-fade into `start`
         let mut env = 1.0_f32;
         if i < start_fade_in {
             let t = i as f32 / start_fade_in as f32;
-            env *= 0.5 * (1.0 - (std::f32::consts::PI * t).cos());
+            env *= 0.5 * (1.0 - (PI * t).cos());
         }
         if i + end_fade_out >= avail {
             let rem = avail.saturating_sub(1).saturating_sub(i);
             let t = rem as f32 / end_fade_out as f32;
-            env *= 0.5 * (1.0 - (std::f32::consts::PI * t).cos());
+            env *= 0.5 * (1.0 - (PI * t).cos());
         }
 
         out_l[dst_u] += l * env * level;
         out_r[dst_u] += r * env * level;
+        touched[dst_u] = true;
     }
 }
 
-/// 12. Underwater: 24 dB/oct resonant lowpass filter with slow liquid LFO wobble,
-/// warm low-end body, and heavily damped dark stereo reverb tail.
 fn render_underwater(
     in_l: &[f32],
     in_r: &[f32],
@@ -1196,7 +1234,6 @@ fn render_underwater(
     let wobble = params.depth.clamp(0.0, 1.0);
     let rev_amt = params.reverb.clamp(0.0, 1.0);
 
-    // Base cutoff from 240 Hz (deeply submerged) to 1800 Hz (near surface)
     let base_fc = 240.0 * (7.5_f32).powf(tone);
     let q = 0.78 + wobble * 0.35;
 
@@ -1293,7 +1330,6 @@ fn render_underwater(
     }
 }
 
-/// 13. Halftime: BPM-synced 0.5x half-speed playback loop with smooth crossfades.
 fn render_halftime(
     in_l: &[f32],
     in_r: &[f32],
@@ -1303,12 +1339,18 @@ fn render_halftime(
 ) -> RegionWetResult {
     let n = in_l.len();
     if n < 16 {
-        return RegionWetResult { wet_l: in_l.to_vec(), wet_r: in_r.to_vec(), tail_l: Vec::new(), tail_r: Vec::new(), additive_in_region: false };
+        return RegionWetResult {
+            wet_l: in_l.to_vec(),
+            wet_r: in_r.to_vec(),
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: false,
+        };
     }
     let loop_len = ((params.rate.duration_secs(bpm) * sr as f64).round() as usize)
         .clamp(((0.12 * sr) as usize).max(128), n.max(256));
     let smooth = params.duty.clamp(0.10, 0.95);
-    let fade = (((0.008 + smooth * 0.032) * sr) as usize).clamp(32, (loop_len / 4).max(32));
+    let fade = (((0.008 + smooth * 0.032) * sr) as usize).clamp(32, (loop_len / 3).max(32));
 
     let cutoff = 750.0 * (22.0_f32).powf(params.tone.clamp(0.0, 1.0));
     let mut lp_l = Biquad::lowpass(sr, cutoff, 0.72);
@@ -1316,39 +1358,60 @@ fn render_halftime(
     let mut ls_l = Biquad::low_shelf(sr, 160.0, 1.8, 0.85);
     let mut ls_r = Biquad::low_shelf(sr, 160.0, 1.8, 0.85);
 
-    let mut wet_l = vec![0.0_f32; n];
-    let mut wet_r = vec![0.0_f32; n];
+    let mut raw_l = vec![0.0_f32; n];
+    let mut raw_r = vec![0.0_f32; n];
 
     let mut block_start = 0usize;
     while block_start < n {
         let block_end = (block_start + loop_len).min(n);
         let blen = block_end - block_start;
-        let bfade = fade.min(blen / 3).max(8);
+        let bfade = fade.min(blen / 2).max(8);
+
         for i in 0..blen {
             let src_pos = (block_start as f64) + (i as f64) * 0.5;
-            let mut sl = read_interpolated(in_l, src_pos);
-            let mut sr_s = read_interpolated(in_r, src_pos);
-            let env = crossfade_gain(i, blen, bfade);
-            if block_start > 0 && i < bfade {
-                let prev_pos = (block_start as f64) - (loop_len as f64 * 0.5) + (i as f64) * 0.5;
-                if prev_pos >= 0.0 {
-                    sl = sl * env + read_interpolated(in_l, prev_pos) * (1.0 - env);
-                    sr_s = sr_s * env + read_interpolated(in_r, prev_pos) * (1.0 - env);
-                } else {
-                    sl *= env; sr_s *= env;
-                }
-            } else if i + bfade >= blen && block_end < n {
-                sl *= env; sr_s *= env;
+            let sl = read_interpolated(in_l, src_pos);
+            let sr_s = read_interpolated(in_r, src_pos);
+            let w_in = if block_start > 0 && i < bfade {
+                let t = i as f32 / bfade as f32;
+                0.5 * (1.0 - (PI * t).cos())
+            } else {
+                1.0
+            };
+            raw_l[block_start + i] += sl * w_in;
+            raw_r[block_start + i] += sr_s * w_in;
+        }
+
+        if block_end < n {
+            let ov = fade.min(n - block_end).min(loop_len / 2);
+            for j in 0..ov {
+                let src_pos = (block_start as f64) + ((blen + j) as f64) * 0.5;
+                let sl = read_interpolated(in_l, src_pos);
+                let sr_s = read_interpolated(in_r, src_pos);
+                let t = j as f32 / ov.max(1) as f32;
+                let w_out = 0.5 * (1.0 + (PI * t).cos());
+                raw_l[block_end + j] += sl * w_out;
+                raw_r[block_end + j] += sr_s * w_out;
             }
-            wet_l[block_start + i] = ls_l.process(lp_l.process(sl));
-            wet_r[block_start + i] = ls_r.process(lp_r.process(sr_s));
         }
         block_start += loop_len;
     }
 
+    let mut wet_l = vec![0.0_f32; n];
+    let mut wet_r = vec![0.0_f32; n];
+    for i in 0..n {
+        wet_l[i] = ls_l.process(lp_l.process(raw_l[i]));
+        wet_r[i] = ls_r.process(lp_r.process(raw_r[i]));
+    }
+
     let rev_amt = params.reverb.clamp(0.0, 1.0);
     if rev_amt <= 0.01 {
-        return RegionWetResult { wet_l, wet_r, tail_l: Vec::new(), tail_r: Vec::new(), additive_in_region: false };
+        return RegionWetResult {
+            wet_l,
+            wet_r,
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: false,
+        };
     }
     let tail_len = ((1.0 + rev_amt * 1.6) * sr) as usize;
     let mut tail_l = vec![0.0_f32; tail_len];
@@ -1368,14 +1431,25 @@ fn render_halftime(
         tail_l[i] = rl * rev_gain;
         tail_r[i] = rr * rev_gain;
     }
-    RegionWetResult { wet_l, wet_r, tail_l, tail_r, additive_in_region: false }
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l,
+        tail_r,
+        additive_in_region: false,
+    }
 }
 
-/// 14. Tape Start: Vinyl spin-up acceleration curve from 0x to 1x speed.
 fn render_tape_start(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) -> RegionWetResult {
     let n = in_l.len();
     if n < 16 {
-        return RegionWetResult { wet_l: in_l.to_vec(), wet_r: in_r.to_vec(), tail_l: Vec::new(), tail_r: Vec::new(), additive_in_region: false };
+        return RegionWetResult {
+            wet_l: in_l.to_vec(),
+            wet_r: in_r.to_vec(),
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: false,
+        };
     }
     let end_hold = params.start_hold.clamp(0.0, 0.85) as f64;
     let ramp_end = (1.0 - end_hold).max(0.15);
@@ -1417,35 +1491,118 @@ fn render_tape_start(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams)
         wet_l[i] = lp_l.process(sample_l) * start_amp;
         wet_r[i] = lp_r.process(sample_r) * start_amp;
     }
-    RegionWetResult { wet_l, wet_r, tail_l: Vec::new(), tail_r: Vec::new(), additive_in_region: false }
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l: Vec::new(),
+        tail_r: Vec::new(),
+        additive_in_region: false,
+    }
 }
 
-/// 15. Harmonies: 2 to 4 pitch-shifted vocal choir voices locked to musical intervals.
 fn render_harmonies(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) -> RegionWetResult {
     let n = in_l.len();
     if n < 16 {
-        return RegionWetResult { wet_l: in_l.to_vec(), wet_r: in_r.to_vec(), tail_l: Vec::new(), tail_r: Vec::new(), additive_in_region: false };
+        return RegionWetResult {
+            wet_l: in_l.to_vec(),
+            wet_r: in_r.to_vec(),
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: false,
+        };
     }
     let voice_count = (params.voices as usize).clamp(2, 4);
-    let intervals = params.harmony_scale.intervals();
+    let fallback_intervals = params.harmony_scale.intervals();
     let width = params.width.clamp(0.0, 1.0);
     let pan_slots: [f32; 4] = [-0.82, 0.82, -0.42, 0.42];
     let voice_gains: [f32; 4] = [0.62, 0.56, 0.46, 0.42];
 
     let mut choir_l = vec![0.0_f32; n];
     let mut choir_r = vec![0.0_f32; n];
-    for v in 0..voice_count {
-        let (vl, vr) = ola_pitch_shift(in_l, in_r, sr, intervals[v]);
-        let pan = pan_slots[v] * width;
-        let angle = (pan + 1.0) * 0.25 * std::f32::consts::PI;
-        let gl = angle.cos() * std::f32::consts::SQRT_2 * voice_gains[v];
-        let gr = angle.sin() * std::f32::consts::SQRT_2 * voice_gains[v];
-        let delay_s = (((4 + v * 3) as f32) * 0.001 * sr) as usize;
+
+    let diatonic_cfg = params
+        .harmony_key
+        .root_pc()
+        .and_then(|root| params.harmony_scale.diatonic_degrees().map(|deg| (root, deg)));
+
+    if let Some((key_root, degrees)) = diatonic_cfg {
+        let block_len = ((0.14 * sr) as usize).clamp(2048, n.max(2048));
+        let hop = (block_len / 2).max(512);
+        let mut mono = vec![0.0_f32; n];
         for i in 0..n {
-            let src_i = i.saturating_sub(delay_s);
-            let mono_v = 0.5 * (vl[src_i] + vr[src_i]);
-            choir_l[i] += mono_v * gl;
-            choir_r[i] += mono_v * gr;
+            mono[i] = 0.5 * (in_l[i] + in_r[i]);
+        }
+
+        let mut acc_l = vec![0.0_f32; n];
+        let mut acc_r = vec![0.0_f32; n];
+        let mut acc_w = vec![0.0_f32; n];
+        let mut last_intervals = fallback_intervals;
+
+        let mut pos = 0usize;
+        while pos < n {
+            let b_end = (pos + block_len).min(n);
+            let blen = b_end - pos;
+            if blen < 32 {
+                break;
+            }
+            if let Some(hz) = detect_pitch_hz(&mono[pos..b_end], sr) {
+                last_intervals = diatonic_voice_intervals(hz, key_root, &degrees);
+            }
+
+            let mut blk_l = vec![0.0_f32; blen];
+            let mut blk_r = vec![0.0_f32; blen];
+            for v in 0..voice_count {
+                let (vl, vr) = ola_pitch_shift(&in_l[pos..b_end], &in_r[pos..b_end], sr, last_intervals[v]);
+                let pan = pan_slots[v] * width;
+                let angle = (pan + 1.0) * 0.25 * PI;
+                let gl = angle.cos() * SQRT_2 * voice_gains[v];
+                let gr = angle.sin() * SQRT_2 * voice_gains[v];
+                let delay_s = (((4 + v * 3) as f32) * 0.001 * sr) as usize;
+                for i in 0..blen {
+                    let src_i = i.saturating_sub(delay_s);
+                    let mv = 0.5 * (vl[src_i] + vr[src_i]);
+                    blk_l[i] += mv * gl;
+                    blk_r[i] += mv * gr;
+                }
+            }
+
+            for i in 0..blen {
+                let w = if n <= block_len {
+                    1.0
+                } else {
+                    0.5 * (1.0 - (TAU * i as f32 / blen.max(2) as f32).cos())
+                };
+                acc_l[pos + i] += blk_l[i] * w;
+                acc_r[pos + i] += blk_r[i] * w;
+                acc_w[pos + i] += w;
+            }
+
+            if b_end >= n {
+                break;
+            }
+            pos += hop;
+        }
+
+        for i in 0..n {
+            if acc_w[i] > 1e-4 {
+                choir_l[i] = acc_l[i] / acc_w[i];
+                choir_r[i] = acc_r[i] / acc_w[i];
+            }
+        }
+    } else {
+        for v in 0..voice_count {
+            let (vl, vr) = ola_pitch_shift(in_l, in_r, sr, fallback_intervals[v]);
+            let pan = pan_slots[v] * width;
+            let angle = (pan + 1.0) * 0.25 * PI;
+            let gl = angle.cos() * SQRT_2 * voice_gains[v];
+            let gr = angle.sin() * SQRT_2 * voice_gains[v];
+            let delay_s = (((4 + v * 3) as f32) * 0.001 * sr) as usize;
+            for i in 0..n {
+                let src_i = i.saturating_sub(delay_s);
+                let mono_v = 0.5 * (vl[src_i] + vr[src_i]);
+                choir_l[i] += mono_v * gl;
+                choir_r[i] += mono_v * gr;
+            }
         }
     }
 
@@ -1467,7 +1624,13 @@ fn render_harmonies(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) 
 
     let rev_amt = params.reverb.clamp(0.0, 1.0);
     if rev_amt <= 0.01 {
-        return RegionWetResult { wet_l, wet_r, tail_l: Vec::new(), tail_r: Vec::new(), additive_in_region: false };
+        return RegionWetResult {
+            wet_l,
+            wet_r,
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: false,
+        };
     }
     let tail_len = ((1.1 + rev_amt * 1.8) * sr) as usize;
     let mut tail_l = vec![0.0_f32; tail_len];
@@ -1486,10 +1649,15 @@ fn render_harmonies(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) 
         tail_l[i] = rl * rev_gain;
         tail_r[i] = rr * rev_gain;
     }
-    RegionWetResult { wet_l, wet_r, tail_l, tail_r, additive_in_region: false }
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l,
+        tail_r,
+        additive_in_region: false,
+    }
 }
 
-/// 16. Glitch (Original Stutter v1): Raw BPM-synced slice repeat locked to region start.
 fn render_glitch_v1(
     in_l: &[f32],
     in_r: &[f32],
@@ -1498,8 +1666,11 @@ fn render_glitch_v1(
     params: &EffectParams,
 ) -> RegionWetResult {
     let n = in_l.len();
-    let slice_len = ((params.rate.duration_secs(bpm) * sr as f64).round() as usize).clamp(64, n.max(64));
-    let gate_len = ((slice_len as f32) * params.duty.clamp(0.10, 0.98)).round().max(16.0) as usize;
+    let slice_len =
+        ((params.rate.duration_secs(bpm) * sr as f64).round() as usize).clamp(64, n.max(64));
+    let gate_len = ((slice_len as f32) * params.duty.clamp(0.10, 0.98))
+        .round()
+        .max(16.0) as usize;
     let micro_fade = (slice_len / 12).clamp(8, ((0.004 * sr) as usize).max(16));
     let cutoff = 1200.0 + params.tone * 14800.0;
     let mut lp_l = Biquad::lowpass(sr, cutoff, 0.707);
@@ -1522,10 +1693,995 @@ fn render_glitch_v1(
         wet_l[i] = lp_l.process(sl);
         wet_r[i] = lp_r.process(sr_s);
     }
-    RegionWetResult { wet_l, wet_r, tail_l: Vec::new(), tail_r: Vec::new(), additive_in_region: false }
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l: Vec::new(),
+        tail_r: Vec::new(),
+        additive_in_region: false,
+    }
 }
 
-/// Renders separated stems aligned to sample 0.
+fn render_formant(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) -> RegionWetResult {
+    let n = in_l.len();
+    let shift = params.formant_semitones.clamp(-12.0, 12.0);
+    let (mut wet_l, mut wet_r) = cepstral_formant_shift(in_l, in_r, sr, shift);
+
+    let shelf_db = -3.5 + params.tone.clamp(0.0, 1.0) * 7.5;
+    let mut hs_l = Biquad::high_shelf(sr, 3000.0, shelf_db, 0.85);
+    let mut hs_r = Biquad::high_shelf(sr, 3000.0, shelf_db, 0.85);
+    for i in 0..n {
+        wet_l[i] = hs_l.process(wet_l[i]);
+        wet_r[i] = hs_r.process(wet_r[i]);
+    }
+
+    let rev_amt = params.reverb.clamp(0.0, 1.0);
+    if rev_amt <= 0.01 {
+        return RegionWetResult {
+            wet_l,
+            wet_r,
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: false,
+        };
+    }
+
+    let tail_len = ((1.0 + rev_amt * 1.6) * sr) as usize;
+    let mut tail_l = vec![0.0_f32; tail_len];
+    let mut tail_r = vec![0.0_f32; tail_len];
+    let mut rev = StereoReverb::new(sr);
+    let damp = 0.25 + (1.0 - params.tone.clamp(0.0, 1.0)) * 0.45;
+    for i in 0..n {
+        let (rl, rr) = rev.process(wet_l[i], wet_r[i], 0.66, damp);
+        wet_l[i] = wet_l[i] * (1.0 - rev_amt * 0.22) + rl * rev_amt * 0.85;
+        wet_r[i] = wet_r[i] * (1.0 - rev_amt * 0.22) + rr * rev_amt * 0.85;
+    }
+    for i in 0..tail_len {
+        let (rl, rr) = rev.process(0.0, 0.0, 0.66, damp);
+        tail_l[i] = rl * rev_amt * 0.85;
+        tail_r[i] = rr * rev_amt * 0.85;
+    }
+
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l,
+        tail_r,
+        additive_in_region: false,
+    }
+}
+
+fn render_shimmer(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) -> RegionWetResult {
+    let n = in_l.len();
+    let size = params.reverb.clamp(0.0, 1.0);
+    let shimmer_fb = params.feedback.clamp(0.0, 0.92);
+    let semis = params.pitch_semitones.clamp(-12.0, 12.0);
+    let tone = params.tone.clamp(0.0, 1.0);
+    let width = params.width.clamp(0.0, 1.0);
+
+    let tail_secs = (1.8 + size as f64 * 2.8 + shimmer_fb as f64 * 1.0).min(5.0);
+    let tail_len = (tail_secs * sr as f64).round() as usize;
+    let total = n + tail_len;
+
+    let mut rev1 = StereoReverb::new(sr);
+    let mut hp1_l = Biquad::highpass(sr, 260.0, 0.707);
+    let mut hp1_r = Biquad::highpass(sr, 260.0, 0.707);
+    let lp_fc = 1800.0 * (9.5_f32).powf(tone);
+    let mut lp1_l = Biquad::lowpass(sr, lp_fc, 0.707);
+    let mut lp1_r = Biquad::lowpass(sr, lp_fc, 0.707);
+
+    let room = 0.76 + size * 0.22;
+    let damp = 0.14 + (1.0 - tone) * 0.48;
+
+    let mut base_l = vec![0.0_f32; total];
+    let mut base_r = vec![0.0_f32; total];
+    for i in 0..total {
+        let (il, ir) = if i < n { (in_l[i], in_r[i]) } else { (0.0, 0.0) };
+        let (rl, rr) = rev1.process(il, ir, room, damp);
+        base_l[i] = lp1_l.process(hp1_l.process(rl));
+        base_r[i] = lp1_r.process(hp1_r.process(rr));
+    }
+
+    let (shim1_l, shim1_r) = ola_pitch_shift(&base_l, &base_r, sr, semis);
+    let mut rev2 = StereoReverb::new(sr);
+    let mut hp2_l = Biquad::highpass(sr, 360.0, 0.707);
+    let mut hp2_r = Biquad::highpass(sr, 360.0, 0.707);
+
+    let mut layer1_l = vec![0.0_f32; total];
+    let mut layer1_r = vec![0.0_f32; total];
+    for i in 0..total {
+        let (rl, rr) = rev2.process(shim1_l[i], shim1_r[i], (room + 0.04).min(0.99), damp * 0.85);
+        layer1_l[i] = hp2_l.process(rl);
+        layer1_r[i] = hp2_r.process(rr);
+    }
+
+    let mut acc_l = vec![0.0_f32; total];
+    let mut acc_r = vec![0.0_f32; total];
+    let fb_gain = 0.35 + shimmer_fb * 0.95;
+
+    if shimmer_fb > 0.35 {
+        let (shim2_l, shim2_r) = ola_pitch_shift(&layer1_l, &layer1_r, sr, semis);
+        let mut rev3 = StereoReverb::new(sr);
+        let fb2 = (shimmer_fb - 0.35) * 0.95;
+        for i in 0..total {
+            let (r2l, r2r) = rev3.process(shim2_l[i], shim2_r[i], (room + 0.06).min(0.99), damp * 0.75);
+            acc_l[i] = base_l[i] * 0.78 + layer1_l[i] * fb_gain + r2l * fb2;
+            acc_r[i] = base_r[i] * 0.78 + layer1_r[i] * fb_gain + r2r * fb2;
+        }
+    } else {
+        for i in 0..total {
+            acc_l[i] = base_l[i] * 0.82 + layer1_l[i] * fb_gain;
+            acc_r[i] = base_r[i] * 0.82 + layer1_r[i] * fb_gain;
+        }
+    }
+
+    let mut wet_l = vec![0.0_f32; n];
+    let mut wet_r = vec![0.0_f32; n];
+    let mut tail_l = vec![0.0_f32; tail_len];
+    let mut tail_r = vec![0.0_f32; tail_len];
+
+    for i in 0..total {
+        let mid = 0.5 * (acc_l[i] + acc_r[i]);
+        let side = 0.5 * (acc_l[i] - acc_r[i]) * (0.4 + width * 1.2);
+        let l = mid + side;
+        let r = mid - side;
+        if i < n {
+            wet_l[i] = in_l[i] * 0.45 + l * 0.95;
+            wet_r[i] = in_r[i] * 0.45 + r * 0.95;
+        } else {
+            tail_l[i - n] = l * 0.95;
+            tail_r[i - n] = r * 0.95;
+        }
+    }
+
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l,
+        tail_r,
+        additive_in_region: false,
+    }
+}
+
+fn render_freeze(
+    in_l: &[f32],
+    in_r: &[f32],
+    sr: f32,
+    seed: u64,
+    params: &EffectParams,
+) -> RegionWetResult {
+    let n = in_l.len();
+    let fft_size: usize = 2048;
+    let half = fft_size / 2;
+    let hop = fft_size / 4;
+    if n < 32 {
+        return RegionWetResult {
+            wet_l: in_l.to_vec(),
+            wet_r: in_r.to_vec(),
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: false,
+        };
+    }
+
+    let size = params.reverb.clamp(0.0, 1.0);
+    let tone = params.tone.clamp(0.0, 1.0);
+    let drift = params.depth.clamp(0.0, 1.0);
+    let width = params.width.clamp(0.0, 1.0);
+
+    let tail_len = ((0.8 + size * 3.0) * sr) as usize;
+    let total = n + tail_len;
+
+    let mut best_pos = 0usize;
+    if n > fft_size {
+        let mut best_rms = -1.0_f32;
+        let mut p = n / 6;
+        let limit = n - fft_size;
+        let step = (fft_size / 4).max(128);
+        while p <= limit {
+            let mut sum = 0.0_f32;
+            for k in (0..fft_size).step_by(4) {
+                let m = 0.5 * (in_l[p + k] + in_r[p + k]);
+                sum += m * m;
+            }
+            if sum > best_rms {
+                best_rms = sum;
+                best_pos = p;
+            }
+            p += step;
+        }
+    }
+
+    let mut hann = vec![0.0_f32; fft_size];
+    for i in 0..fft_size {
+        hann[i] = 0.5 * (1.0 - (TAU * i as f32 / fft_size as f32).cos());
+    }
+
+    let mut re_l = vec![0.0_f32; fft_size];
+    let mut im_l = vec![0.0_f32; fft_size];
+    let mut re_r = vec![0.0_f32; fft_size];
+    let mut im_r = vec![0.0_f32; fft_size];
+
+    for k in 0..fft_size {
+        let idx = best_pos + k;
+        let w = hann[k];
+        if idx < n {
+            re_l[k] = in_l[idx] * w;
+            re_r[k] = in_r[idx] * w;
+        }
+    }
+
+    fft_in_place(&mut re_l, &mut im_l, false);
+    fft_in_place(&mut re_r, &mut im_r, false);
+
+    let mut mag_l = vec![0.0_f32; half + 1];
+    let mut mag_r = vec![0.0_f32; half + 1];
+    for k in 0..=half {
+        mag_l[k] = (re_l[k] * re_l[k] + im_l[k] * im_l[k]).sqrt();
+        mag_r[k] = (re_r[k] * re_r[k] + im_r[k] * im_r[k]).sqrt();
+    }
+
+    let mut rng = FastRng::new(seed ^ 0x4652_4545_5A45);
+    let mut phase_l = vec![0.0_f32; half + 1];
+    let mut phase_r = vec![0.0_f32; half + 1];
+    for k in 0..=half {
+        let base_p = rng.next_f32_unipolar() * TAU;
+        phase_l[k] = base_p;
+        phase_r[k] = base_p + rng.next_f32_bipolar() * PI * width;
+    }
+
+    let mut pad_l = vec![0.0_f32; total];
+    let mut pad_r = vec![0.0_f32; total];
+    let mut acc_w = vec![0.0_f32; total];
+
+    let mut pos = 0usize;
+    let mut frame = 0usize;
+    while pos < total {
+        re_l.fill(0.0);
+        im_l.fill(0.0);
+        re_r.fill(0.0);
+        im_r.fill(0.0);
+
+        for k in 1..half {
+            let dp = (0.35 + drift * 2.4) * rng.next_f32_bipolar();
+            phase_l[k] = (phase_l[k] + dp).rem_euclid(TAU);
+            phase_r[k] = (phase_r[k] + dp * (1.0 - width * 0.4) + width * rng.next_f32_bipolar() * 0.5)
+                .rem_euclid(TAU);
+            let shimmer_lfo = 1.0 + 0.14 * drift * ((frame as f32 * 0.17 + k as f32 * 0.09).sin());
+            let ml = mag_l[k] * shimmer_lfo;
+            let mr = mag_r[k] * shimmer_lfo;
+            let (sl, cl) = phase_l[k].sin_cos();
+            let (sr_s, cr) = phase_r[k].sin_cos();
+            re_l[k] = ml * cl;
+            im_l[k] = ml * sl;
+            re_l[fft_size - k] = ml * cl;
+            im_l[fft_size - k] = -ml * sl;
+            re_r[k] = mr * cr;
+            im_r[k] = mr * sr_s;
+            re_r[fft_size - k] = mr * cr;
+            im_r[fft_size - k] = -mr * sr_s;
+        }
+
+        fft_in_place(&mut re_l, &mut im_l, true);
+        fft_in_place(&mut re_r, &mut im_r, true);
+
+        for k in 0..fft_size {
+            let dst = pos + k;
+            if dst < total {
+                let w = hann[k];
+                pad_l[dst] += re_l[k] * w;
+                pad_r[dst] += re_r[k] * w;
+                acc_w[dst] += w * w;
+            }
+        }
+        pos += hop;
+        frame += 1;
+    }
+
+    let hp_fc = 140.0;
+    let lp_fc = 1100.0 * (14.0_f32).powf(tone);
+    let mut hp_l = Biquad::highpass(sr, hp_fc, 0.707);
+    let mut hp_r = Biquad::highpass(sr, hp_fc, 0.707);
+    let mut lp_l = Biquad::lowpass(sr, lp_fc, 0.707);
+    let mut lp_r = Biquad::lowpass(sr, lp_fc, 0.707);
+
+    let attack_s = ((0.065 * sr) as usize).min(n / 2).max(16);
+    let mut wet_l = vec![0.0_f32; n];
+    let mut wet_r = vec![0.0_f32; n];
+    let mut tail_l = vec![0.0_f32; tail_len];
+    let mut tail_r = vec![0.0_f32; tail_len];
+
+    for i in 0..total {
+        let norm = if acc_w[i] > 1e-4 { 1.35 / acc_w[i] } else { 0.0 };
+        let fl = lp_l.process(hp_l.process(pad_l[i] * norm));
+        let fr = lp_r.process(hp_r.process(pad_r[i] * norm));
+        let mid = 0.5 * (fl + fr);
+        let side = 0.5 * (fl - fr) * (0.3 + width * 1.2);
+        let sl = mid + side;
+        let sr_s = mid - side;
+
+        if i < n {
+            let blend = if i < attack_s {
+                let t = i as f32 / attack_s as f32;
+                0.5 * (1.0 - (PI * t).cos())
+            } else {
+                1.0
+            };
+            wet_l[i] = in_l[i] * (1.0 - blend * 0.85) + sl * blend;
+            wet_r[i] = in_r[i] * (1.0 - blend * 0.85) + sr_s * blend;
+        } else {
+            let ti = i - n;
+            let u = ti as f32 / tail_len.max(1) as f32;
+            let decay = (1.0 - u).powf(2.2);
+            tail_l[ti] = sl * decay;
+            tail_r[ti] = sr_s * decay;
+        }
+    }
+
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l,
+        tail_r,
+        additive_in_region: false,
+    }
+}
+
+fn apply_riser_lead_in(
+    out_l: &mut [f32],
+    out_r: &mut [f32],
+    touched: &mut [bool],
+    start: usize,
+    end: usize,
+    sr: f32,
+    params: &EffectParams,
+    reg_gain: f32,
+) {
+    let total_len = out_l.len().min(out_r.len());
+    if end <= start + 16 || end > total_len || start < 32 {
+        return;
+    }
+
+    let reg_len = end - start;
+    let grab_len = reg_len.min(((0.75 * sr) as usize).max(64));
+    let onset_off =
+        find_stutter_slice_offset(&out_l[start..end], &out_r[start..end], grab_len.min(reg_len));
+    let src_start = start + onset_off;
+    let src_end = (src_start + grab_len).min(end);
+    let src_n = src_end.saturating_sub(src_start);
+    if src_n < 16 {
+        return;
+    }
+
+    let size = params.reverb.clamp(0.0, 1.0);
+    let climb_semi = params.pitch_semitones.clamp(0.0, 12.0) as f64;
+    let tone = params.tone.clamp(0.0, 1.0);
+    let width = params.width.clamp(0.0, 1.0);
+    let level = params.mix.clamp(0.0, 1.0) * 1.25 * reg_gain;
+
+    let riser_sec = 0.65 + (size as f64) * 3.10;
+    let riser_len = (riser_sec * sr as f64).round() as usize;
+    if riser_len < 32 {
+        return;
+    }
+
+    let mut speeds = vec![1.0_f64; riser_len];
+    let mut total_advance = 0.0_f64;
+    let inv_n = 1.0 / (riser_len.saturating_sub(1).max(1) as f64);
+    for i in 0..riser_len {
+        let t = (i as f64) * inv_n;
+        let semi_now = climb_semi * t.powf(1.55);
+        let spd = 2.0_f64.powf(semi_now / 12.0);
+        speeds[i] = spd;
+        total_advance += spd;
+    }
+
+    let raw_tail_len = (total_advance.ceil() as usize).max(riser_len) + 64;
+    let work_len = src_n + raw_tail_len;
+
+    let fade = ((0.012 * sr) as usize).min(src_n / 4).max(8);
+    let mut rev_in_l = vec![0.0_f32; src_n];
+    let mut rev_in_r = vec![0.0_f32; src_n];
+    for i in 0..src_n {
+        let env = crossfade_gain(i, src_n, fade);
+        let idx = src_end - 1 - i;
+        rev_in_l[i] = out_l[idx] * env;
+        rev_in_r[i] = out_r[idx] * env;
+    }
+
+    let mut reverb = StereoReverb::new(sr);
+    let room = 0.84 + size * 0.14;
+    let damp = 0.12 + (1.0 - tone) * 0.36;
+
+    let mut verb_l = vec![0.0_f32; work_len];
+    let mut verb_r = vec![0.0_f32; work_len];
+    for i in 0..work_len {
+        let (il, ir) = if i < src_n {
+            (rev_in_l[i], rev_in_r[i])
+        } else {
+            (0.0, 0.0)
+        };
+        let (rl, rr) = reverb.process(il, ir, room, damp);
+        verb_l[i] = rl;
+        verb_r[i] = rr;
+    }
+
+    let tail_slice_start = src_n.min(work_len.saturating_sub(1));
+    let avail_raw = work_len.saturating_sub(tail_slice_start);
+    if avail_raw < 32 {
+        return;
+    }
+
+    let mut swell_l = vec![0.0_f32; avail_raw];
+    let mut swell_r = vec![0.0_f32; avail_raw];
+    for i in 0..avail_raw {
+        let src_i = tail_slice_start + (avail_raw - 1 - i);
+        swell_l[i] = verb_l[src_i];
+        swell_r[i] = verb_r[src_i];
+    }
+
+    let mut peak_val = 1e-4_f32;
+    let check_start = avail_raw.saturating_sub((0.35 * sr) as usize);
+    for i in check_start..avail_raw {
+        peak_val = peak_val.max(swell_l[i].abs()).max(swell_r[i].abs());
+    }
+    let auto_gain = (0.72 / peak_val).clamp(0.5, 4.5);
+
+    let mut hp_l = Biquad::highpass(sr, 220.0, 0.75);
+    let mut hp_r = Biquad::highpass(sr, 220.0, 0.75);
+    let mut lp_l = Biquad::lowpass(sr, 600.0, 1.15);
+    let mut lp_r = Biquad::lowpass(sr, 600.0, 1.15);
+
+    let mut read_pos = ((avail_raw.saturating_sub(1)) as f64 - total_advance).max(0.0);
+    let end_fade_out = ((0.010 * sr) as usize).clamp(16, riser_len / 8);
+    let start_fade_in = ((0.060 * sr) as usize).clamp(32, riser_len / 3);
+    let write_origin = start as isize - riser_len as isize;
+
+    for i in 0..riser_len {
+        let t = (i as f32) * (inv_n as f32);
+        let sl_raw = read_interpolated(&swell_l, read_pos) * auto_gain;
+        let sr_raw = read_interpolated(&swell_r, read_pos) * auto_gain;
+        read_pos += speeds[i];
+
+        if i % 16 == 0 {
+            let max_fc = 2400.0 + tone * 14500.0;
+            let fc = 360.0 + (max_fc - 360.0) * t.powf(1.8);
+            let q = 0.85 + t * 1.15 * tone;
+            lp_l.set_lowpass(sr, fc, q);
+            lp_r.set_lowpass(sr, fc, q);
+            let hp_fc = 180.0 + t * 340.0;
+            hp_l.set_highpass(sr, hp_fc, 0.75);
+            hp_r.set_highpass(sr, hp_fc, 0.75);
+        }
+
+        let fl = lp_l.process(hp_l.process(sl_raw));
+        let fr = lp_r.process(hp_r.process(sr_raw));
+
+        let cur_width = 0.25 + width * 1.35 * t;
+        let mid = 0.5 * (fl + fr);
+        let side = 0.5 * (fl - fr) * cur_width;
+        let l = mid + side;
+        let r = mid - side;
+
+        let mut env = 0.12 + 0.88 * t.powf(1.85);
+        if i < start_fade_in {
+            let u = i as f32 / start_fade_in as f32;
+            env *= 0.5 * (1.0 - (PI * u).cos());
+        }
+        if i + end_fade_out >= riser_len {
+            let rem = riser_len.saturating_sub(1).saturating_sub(i);
+            let u = rem as f32 / end_fade_out as f32;
+            env *= 0.5 * (1.0 - (PI * u).cos());
+        }
+
+        let dst = write_origin + i as isize;
+        if dst < 0 {
+            continue;
+        }
+        let dst_u = dst as usize;
+        if dst_u >= total_len {
+            break;
+        }
+        out_l[dst_u] += l * env * level;
+        out_r[dst_u] += r * env * level;
+        touched[dst_u] = true;
+    }
+}
+
+fn render_riser(in_l: &[f32], in_r: &[f32], sr: f32, params: &EffectParams) -> RegionWetResult {
+    let n = in_l.len();
+    if n < 32 {
+        return RegionWetResult {
+            wet_l: in_l.to_vec(),
+            wet_r: in_r.to_vec(),
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: false,
+        };
+    }
+
+    let size = params.reverb.clamp(0.0, 1.0);
+    let climb_semi = params.pitch_semitones.clamp(0.0, 12.0) as f64;
+    let tone = params.tone.clamp(0.0, 1.0);
+    let width = params.width.clamp(0.0, 1.0);
+
+    let mut speeds = vec![1.0_f64; n];
+    let mut total_advance = 0.0_f64;
+    let inv_n = 1.0 / (n.saturating_sub(1).max(1) as f64);
+    for i in 0..n {
+        let t = (i as f64) * inv_n;
+        let spd = 2.0_f64.powf((climb_semi * t.powf(1.55)) / 12.0);
+        speeds[i] = spd;
+        total_advance += spd;
+    }
+
+    let grab_n = n.min(((0.85 * sr) as usize).max(64));
+    let onset_off = find_stutter_slice_offset(in_l, in_r, grab_n);
+    let src_end = (onset_off + grab_n).min(n);
+    let src_n = src_end.saturating_sub(onset_off).max(16);
+
+    let raw_tail_len = (total_advance.ceil() as usize).max(n) + 64;
+    let work_len = src_n + raw_tail_len;
+
+    let fade = ((0.012 * sr) as usize).min(src_n / 4).max(8);
+    let mut rev_in_l = vec![0.0_f32; src_n];
+    let mut rev_in_r = vec![0.0_f32; src_n];
+    for i in 0..src_n {
+        let env = crossfade_gain(i, src_n, fade);
+        let idx = src_end - 1 - i;
+        rev_in_l[i] = in_l[idx] * env;
+        rev_in_r[i] = in_r[idx] * env;
+    }
+
+    let mut reverb = StereoReverb::new(sr);
+    let room = 0.84 + size * 0.14;
+    let damp = 0.12 + (1.0 - tone) * 0.36;
+
+    let mut verb_l = vec![0.0_f32; work_len];
+    let mut verb_r = vec![0.0_f32; work_len];
+    for i in 0..work_len {
+        let (il, ir) = if i < src_n { (rev_in_l[i], rev_in_r[i]) } else { (0.0, 0.0) };
+        let (rl, rr) = reverb.process(il, ir, room, damp);
+        verb_l[i] = rl;
+        verb_r[i] = rr;
+    }
+
+    let tail_slice_start = src_n.min(work_len.saturating_sub(1));
+    let avail_raw = work_len.saturating_sub(tail_slice_start).max(1);
+    let mut swell_l = vec![0.0_f32; avail_raw];
+    let mut swell_r = vec![0.0_f32; avail_raw];
+    for i in 0..avail_raw {
+        let src_i = tail_slice_start + (avail_raw - 1 - i);
+        swell_l[i] = verb_l[src_i];
+        swell_r[i] = verb_r[src_i];
+    }
+
+    let mut peak_val = 1e-4_f32;
+    let check_start = avail_raw.saturating_sub((0.35 * sr) as usize);
+    for i in check_start..avail_raw {
+        peak_val = peak_val.max(swell_l[i].abs()).max(swell_r[i].abs());
+    }
+    let auto_gain = (0.78 / peak_val).clamp(0.5, 4.5);
+
+    let mut hp_l = Biquad::highpass(sr, 200.0, 0.75);
+    let mut hp_r = Biquad::highpass(sr, 200.0, 0.75);
+    let mut lp_l = Biquad::lowpass(sr, 600.0, 1.15);
+    let mut lp_r = Biquad::lowpass(sr, 600.0, 1.15);
+
+    let mut wet_l = vec![0.0_f32; n];
+    let mut wet_r = vec![0.0_f32; n];
+    let mut read_pos = ((avail_raw.saturating_sub(1)) as f64 - total_advance).max(0.0);
+
+    for i in 0..n {
+        let t = (i as f32) * (inv_n as f32);
+        let sl_raw = read_interpolated(&swell_l, read_pos) * auto_gain;
+        let sr_raw = read_interpolated(&swell_r, read_pos) * auto_gain;
+        read_pos += speeds[i];
+
+        if i % 16 == 0 {
+            let max_fc = 2400.0 + tone * 14500.0;
+            let fc = 360.0 + (max_fc - 360.0) * t.powf(1.8);
+            let q = 0.85 + t * 1.15 * tone;
+            lp_l.set_lowpass(sr, fc, q);
+            lp_r.set_lowpass(sr, fc, q);
+            hp_l.set_highpass(sr, 180.0 + t * 320.0, 0.75);
+            hp_r.set_highpass(sr, 180.0 + t * 320.0, 0.75);
+        }
+
+        let fl = lp_l.process(hp_l.process(sl_raw));
+        let fr = lp_r.process(hp_r.process(sr_raw));
+        let cur_width = 0.25 + width * 1.35 * t;
+        let mid = 0.5 * (fl + fr);
+        let side = 0.5 * (fl - fr) * cur_width;
+        let env = 0.14 + 0.86 * t.powf(1.85);
+        wet_l[i] = (mid + side) * env;
+        wet_r[i] = (mid - side) * env;
+    }
+
+    let tail_len = ((0.6 + size * 1.5) * sr) as usize;
+    let mut tail_l = vec![0.0_f32; tail_len];
+    let mut tail_r = vec![0.0_f32; tail_len];
+    let mut out_rev = StereoReverb::new(sr);
+    let feed_start = n.saturating_sub((0.18 * sr) as usize);
+    for i in feed_start..n {
+        let _ = out_rev.process(wet_l[i], wet_r[i], 0.78, 0.24);
+    }
+    for i in 0..tail_len {
+        let (rl, rr) = out_rev.process(0.0, 0.0, 0.78, 0.24);
+        tail_l[i] = rl * 0.85;
+        tail_r[i] = rr * 0.85;
+    }
+
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l,
+        tail_r,
+        additive_in_region: false,
+    }
+}
+
+fn render_spinback(
+    in_l: &[f32],
+    in_r: &[f32],
+    sr: f32,
+    bpm: f64,
+    params: &EffectParams,
+) -> RegionWetResult {
+    let n = in_l.len();
+    if n < 16 {
+        return RegionWetResult {
+            wet_l: in_l.to_vec(),
+            wet_r: in_r.to_vec(),
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: false,
+        };
+    }
+
+    let drive = params.drive.clamp(0.0, 1.0);
+    let tone = params.tone.clamp(0.0, 1.0);
+    let mut wet_l = vec![0.0_f32; n];
+    let mut wet_r = vec![0.0_f32; n];
+
+    let lp_fc = 1600.0 + tone * 14000.0;
+    let mut lp_l = Biquad::lowpass(sr, lp_fc, 0.85);
+    let mut lp_r = Biquad::lowpass(sr, lp_fc, 0.85);
+    let mut hp_l = Biquad::highpass(sr, 120.0, 0.707);
+    let mut hp_r = Biquad::highpass(sr, 120.0, 0.707);
+
+    if !params.spinback_scratch {
+        let max_speed = 2.2 + (drive as f64) * 5.8;
+        let inv_n = 1.0 / (n.saturating_sub(1).max(1) as f64);
+        let mut read_pos = (n.saturating_sub(1)) as f64;
+        let n_f = n as f64;
+
+        for i in 0..n {
+            let t = (i as f64) * inv_n;
+            let speed = 0.35 + (max_speed - 0.35) * (t.powf(1.85));
+            let wrapped = read_pos.rem_euclid(n_f);
+            let sl = read_interpolated(in_l, wrapped);
+            let sr_s = read_interpolated(in_r, wrapped);
+            read_pos -= speed;
+
+            if i % 16 == 0 {
+                let dyn_fc = (lp_fc * (0.45 + 0.55 * (1.0 - t as f32 * 0.45))).clamp(450.0, 17000.0);
+                lp_l.set_lowpass(sr, dyn_fc, 1.05);
+                lp_r.set_lowpass(sr, dyn_fc, 1.05);
+            }
+            let env = crossfade_gain(i, n, ((0.008 * sr) as usize).min(n / 6).max(8));
+            let end_tail = if t > 0.72 {
+                (1.0 - ((t - 0.72) / 0.28)).clamp(0.0, 1.0) as f32
+            } else {
+                1.0
+            };
+            wet_l[i] = lp_l.process(hp_l.process(sl)) * env * end_tail;
+            wet_r[i] = lp_r.process(hp_r.process(sr_s)) * env * end_tail;
+        }
+    } else {
+        let period = (params.rate.duration_secs(bpm) * sr as f64).max(128.0);
+        let duty = params.duty.clamp(0.10, 0.95) as f64;
+        let scrub_amp = (period * (0.28 + (drive as f64) * 0.55)).min((n - 1) as f64);
+        let anchor = find_stutter_slice_offset(in_l, in_r, (period as usize).min(n)) as f64;
+        let mut smoother = OnePole::new(sr, 1.8, 1.0);
+
+        for i in 0..n {
+            let phase = ((i as f64) % period) / period;
+            let curve = if phase < 0.48 {
+                let u = phase / 0.48;
+                (u * PI * 0.5).sin()
+            } else {
+                let u = (phase - 0.48) / 0.52;
+                ((1.0 - u) * PI * 0.5).sin()
+            };
+            let pos = (anchor + curve * scrub_amp).clamp(0.0, (n - 1) as f64);
+            let sl = read_interpolated(in_l, pos);
+            let sr_s = read_interpolated(in_r, pos);
+
+            let gate_open = phase < duty * 0.45 || (phase >= 0.50 && phase < 0.50 + duty * 0.45);
+            let g = smoother.process(if gate_open { 1.0 } else { 0.0 });
+            wet_l[i] = lp_l.process(hp_l.process(sl * g));
+            wet_r[i] = lp_r.process(hp_r.process(sr_s * g));
+        }
+    }
+
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l: Vec::new(),
+        tail_r: Vec::new(),
+        additive_in_region: false,
+    }
+}
+
+fn render_granular(
+    in_l: &[f32],
+    in_r: &[f32],
+    sr: f32,
+    seed: u64,
+    params: &EffectParams,
+) -> RegionWetResult {
+    let n = in_l.len();
+    if n < 32 {
+        return RegionWetResult {
+            wet_l: in_l.to_vec(),
+            wet_r: in_r.to_vec(),
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: false,
+        };
+    }
+
+    let grain_ms = 18.0 + params.duty.clamp(0.10, 0.95) * 92.0;
+    let grain_len = ((grain_ms * 0.001 * sr).round() as usize).clamp(128, (n * 2).max(256));
+    let density = 2.0 + params.depth.clamp(0.0, 1.0) * 6.5;
+    let hop = ((grain_len as f32) / density).round().max(32.0) as usize;
+    let pitch_semi = params.pitch_semitones.clamp(-12.0, 12.0);
+    let pitch_ratio = 2.0_f64.powf(pitch_semi as f64 / 12.0);
+    let pitch_prob = if pitch_semi.abs() > 0.2 {
+        0.22 + params.depth.clamp(0.0, 1.0) * 0.45
+    } else {
+        0.0
+    };
+    let width = params.width.clamp(0.0, 1.0);
+
+    let mut rng = FastRng::new(seed ^ 0x4752_414E_554C);
+    let mut acc_l = vec![0.0_f32; n];
+    let mut acc_r = vec![0.0_f32; n];
+    let mut acc_w = vec![0.0_f32; n];
+
+    let jitter_max = ((0.14 * sr) as f64).min((n / 2) as f64);
+    let mut out_pos = 0usize;
+    while out_pos < n {
+        let jitter = (rng.next_f32_bipolar() as f64) * jitter_max;
+        let src_base = ((out_pos as f64) + jitter).clamp(0.0, (n.saturating_sub(1)) as f64);
+        let rate = if rng.next_f32_unipolar() < pitch_prob {
+            pitch_ratio
+        } else {
+            1.0 + (rng.next_f32_bipolar() as f64) * 0.012
+        };
+
+        let pan = rng.next_f32_bipolar() * width;
+        let angle = (pan + 1.0) * 0.25 * PI;
+        let gl = angle.cos() * SQRT_2;
+        let gr = angle.sin() * SQRT_2;
+
+        for k in 0..grain_len {
+            let dst = out_pos + k;
+            if dst >= n {
+                break;
+            }
+            let w = 0.5 * (1.0 - (TAU * k as f32 / grain_len as f32).cos());
+            let sp = (src_base + (k as f64) * rate).rem_euclid(n as f64);
+            let sl = read_interpolated(in_l, sp);
+            let sr_s = read_interpolated(in_r, sp);
+            let mono = 0.5 * (sl + sr_s);
+            acc_l[dst] += (sl * 0.4 + mono * 0.6) * w * gl;
+            acc_r[dst] += (sr_s * 0.4 + mono * 0.6) * w * gr;
+            acc_w[dst] += w;
+        }
+        out_pos += hop;
+    }
+
+    let lp_fc = 1400.0 * (12.0_f32).powf(params.tone.clamp(0.0, 1.0));
+    let mut lp_l = Biquad::lowpass(sr, lp_fc, 0.707);
+    let mut lp_r = Biquad::lowpass(sr, lp_fc, 0.707);
+    let mut wet_l = vec![0.0_f32; n];
+    let mut wet_r = vec![0.0_f32; n];
+
+    for i in 0..n {
+        let norm = if acc_w[i] > 1e-4 {
+            1.0 / acc_w[i].sqrt().max(0.65)
+        } else {
+            0.0
+        };
+        wet_l[i] = lp_l.process(acc_l[i] * norm);
+        wet_r[i] = lp_r.process(acc_r[i] * norm);
+    }
+
+    let rev_amt = params.reverb.clamp(0.0, 1.0);
+    if rev_amt <= 0.01 {
+        return RegionWetResult {
+            wet_l,
+            wet_r,
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: false,
+        };
+    }
+
+    let tail_len = ((1.1 + rev_amt * 1.9) * sr) as usize;
+    let mut tail_l = vec![0.0_f32; tail_len];
+    let mut tail_r = vec![0.0_f32; tail_len];
+    let mut rev = StereoReverb::new(sr);
+    let room = 0.74 + rev_amt * 0.22;
+    let damp = 0.22 + (1.0 - params.tone.clamp(0.0, 1.0)) * 0.40;
+    for i in 0..n {
+        let (rl, rr) = rev.process(wet_l[i], wet_r[i], room, damp);
+        wet_l[i] = wet_l[i] * (1.0 - rev_amt * 0.24) + rl * rev_amt * 0.95;
+        wet_r[i] = wet_r[i] * (1.0 - rev_amt * 0.24) + rr * rev_amt * 0.95;
+    }
+    for i in 0..tail_len {
+        let (rl, rr) = rev.process(0.0, 0.0, room, damp);
+        tail_l[i] = rl * rev_amt * 0.95;
+        tail_r[i] = rr * rev_amt * 0.95;
+    }
+
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l,
+        tail_r,
+        additive_in_region: false,
+    }
+}
+
+fn render_orbit(
+    in_l: &[f32],
+    in_r: &[f32],
+    sr: f32,
+    bpm: f64,
+    start_sample: usize,
+    params: &EffectParams,
+) -> RegionWetResult {
+    let n = in_l.len();
+    let period_samples = (params.rate.duration_secs(bpm) * sr as f64).max(64.0);
+    let depth = params.depth.clamp(0.0, 1.0);
+    let spatial_3d = params.width.clamp(0.0, 1.0);
+    let tone = params.tone.clamp(0.0, 1.0);
+    let rev_amt = params.reverb.clamp(0.0, 1.0);
+
+    let max_fc = 4500.0 + tone * 13500.0;
+    let mut lp_l = Biquad::lowpass(sr, max_fc, 0.707);
+    let mut lp_r = Biquad::lowpass(sr, max_fc, 0.707);
+
+    let mut wet_l = vec![0.0_f32; n];
+    let mut wet_r = vec![0.0_f32; n];
+
+    for i in 0..n {
+        let abs_s = (start_sample + i) as f64;
+        let phase = ((abs_s % period_samples) / period_samples) as f32;
+        let theta = TAU * phase;
+        let pan = theta.sin() * depth;
+        let back_amt = ((-theta.cos()).max(0.0)) * spatial_3d;
+
+        if i % 16 == 0 {
+            let fc = (max_fc * (1.0 - back_amt * 0.72)).clamp(900.0, 18000.0);
+            lp_l.set_lowpass(sr, fc, 0.707);
+            lp_r.set_lowpass(sr, fc, 0.707);
+        }
+
+        let mono = 0.5 * (in_l[i] + in_r[i]);
+        let src_l = lp_l.process(in_l[i] * (1.0 - depth * 0.5) + mono * (depth * 0.5));
+        let src_r = lp_r.process(in_r[i] * (1.0 - depth * 0.5) + mono * (depth * 0.5));
+
+        let angle = (pan + 1.0) * 0.25 * PI;
+        let gl = angle.cos() * SQRT_2;
+        let gr = angle.sin() * SQRT_2;
+        let dist_att = 1.0 - back_amt * 0.26;
+
+        wet_l[i] = src_l * gl * dist_att;
+        wet_r[i] = src_r * gr * dist_att;
+    }
+
+    if rev_amt <= 0.01 {
+        return RegionWetResult {
+            wet_l,
+            wet_r,
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: false,
+        };
+    }
+
+    let tail_len = ((1.0 + rev_amt * 1.6) * sr) as usize;
+    let mut tail_l = vec![0.0_f32; tail_len];
+    let mut tail_r = vec![0.0_f32; tail_len];
+    let mut rev = StereoReverb::new(sr);
+    let room = 0.68 + rev_amt * 0.24;
+    let damp = 0.30 + (1.0 - tone) * 0.35;
+    for i in 0..n {
+        let (rl, rr) = rev.process(wet_l[i], wet_r[i], room, damp);
+        wet_l[i] = wet_l[i] * (1.0 - rev_amt * 0.20) + rl * rev_amt * 0.85;
+        wet_r[i] = wet_r[i] * (1.0 - rev_amt * 0.20) + rr * rev_amt * 0.85;
+    }
+    for i in 0..tail_len {
+        let (rl, rr) = rev.process(0.0, 0.0, room, damp);
+        tail_l[i] = rl * rev_amt * 0.85;
+        tail_r[i] = rr * rev_amt * 0.85;
+    }
+
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l,
+        tail_r,
+        additive_in_region: false,
+    }
+}
+
+fn render_flanger(
+    in_l: &[f32],
+    in_r: &[f32],
+    sr: f32,
+    bpm: f64,
+    start_sample: usize,
+    params: &EffectParams,
+) -> RegionWetResult {
+    let n = in_l.len();
+    let period_samples = (params.rate.duration_secs(bpm) * sr as f64).max(64.0);
+    let depth = params.depth.clamp(0.0, 1.0);
+    let fb = params.feedback.clamp(0.0, 0.90) * 0.84;
+    let width = params.width.clamp(0.0, 1.0);
+    let tone = params.tone.clamp(0.0, 1.0);
+
+    let max_delay = ((0.025 * sr) as usize).max(128);
+    let mut dl_l = FractionalDelay::new(max_delay);
+    let mut dl_r = FractionalDelay::new(max_delay);
+
+    let lp_fc = 1600.0 * (10.5_f32).powf(tone);
+    let mut lp_l = Biquad::lowpass(sr, lp_fc, 0.707);
+    let mut lp_r = Biquad::lowpass(sr, lp_fc, 0.707);
+
+    let mut wet_l = vec![0.0_f32; n];
+    let mut wet_r = vec![0.0_f32; n];
+    let mut fb_l = 0.0_f32;
+    let mut fb_r = 0.0_f32;
+
+    let min_ms = 0.45_f32;
+    let sweep_ms = 0.8 + depth * 6.4;
+    let phase_off = width * PI;
+
+    for i in 0..n {
+        let abs_s = (start_sample + i) as f64;
+        let phase = ((abs_s % period_samples) / period_samples) as f32;
+        let lfo_l = 0.5 * (1.0 + (TAU * phase).sin());
+        let lfo_r = 0.5 * (1.0 + (TAU * phase + phase_off).sin());
+
+        let d_l = ((min_ms + lfo_l * sweep_ms) * 0.001 * sr).max(1.5);
+        let d_r = ((min_ms + lfo_r * sweep_ms) * 0.001 * sr).max(1.5);
+
+        dl_l.push(in_l[i] + fb_l * fb);
+        dl_r.push(in_r[i] + fb_r * fb);
+
+        let tap_l = lp_l.process(dl_l.read_cubic(d_l));
+        let tap_r = lp_r.process(dl_r.read_cubic(d_r));
+        fb_l = tap_l.clamp(-1.5, 1.5);
+        fb_r = tap_r.clamp(-1.5, 1.5);
+
+        wet_l[i] = in_l[i] * 0.65 + tap_l * 0.65;
+        wet_r[i] = in_r[i] * 0.65 + tap_r * 0.65;
+    }
+
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l: Vec::new(),
+        tail_r: Vec::new(),
+        additive_in_region: false,
+    }
+}
+
 pub fn render_effect_stems(
     source: &AudioClip,
     regions: &[EffectRegion],
@@ -1545,25 +2701,40 @@ pub fn render_effect_stems(
     let copy_n = source.len().min(total_len);
     dry_l[..copy_n].copy_from_slice(&source.left[..copy_n]);
     dry_r[..copy_n].copy_from_slice(&source.right[..copy_n]);
-    stems.push(("01_Dry_Vocal".to_string(), RenderedBuffers { left: dry_l.clone(), right: dry_r.clone(), sample_rate: sr }));
+    stems.push((
+        "01_Dry_Vocal".to_string(),
+        RenderedBuffers {
+            left: dry_l.clone(),
+            right: dry_r.clone(),
+            sample_rate: sr,
+        },
+    ));
 
     let mut stem_idx = 2usize;
     for eff in EffectType::ALL {
-        let eff_regions: Vec<EffectRegion> = regions.iter().filter(|r| !r.bypassed && r.effect == eff).cloned().collect();
+        let eff_regions: Vec<EffectRegion> = regions
+            .iter()
+            .filter(|r| !r.bypassed && r.effect == eff)
+            .cloned()
+            .collect();
         if eff_regions.is_empty() {
             continue;
         }
-        let solo_eff = render_timeline(source, &eff_regions, bpm);
+        let is_pure_delta = matches!(eff, EffectType::Throw | EffectType::BackVerb)
+            || (eff == EffectType::Stutter && eff_regions.iter().all(|r| r.params.stutter_lead_in))
+            || (eff == EffectType::Riser && eff_regions.iter().all(|r| r.params.riser_lead_in));
+
+        let solo_eff = render_timeline_internal(source, &eff_regions, bpm, !is_pure_delta);
         let mut stem_l = vec![0.0_f32; total_len];
         let mut stem_r = vec![0.0_f32; total_len];
-        let is_pure_delta = matches!(eff, EffectType::Throw | EffectType::BackVerb)
-            || (eff == EffectType::Stutter && eff_regions.iter().all(|r| r.params.stutter_lead_in));
 
         if is_pure_delta {
             let n = solo_eff.left.len().min(total_len);
             for i in 0..n {
-                stem_l[i] = soft_clip(solo_eff.left[i] - dry_l[i]);
-                stem_r[i] = soft_clip(solo_eff.right[i] - dry_r[i]);
+                let dl = solo_eff.left[i] - dry_l[i];
+                let dr = solo_eff.right[i] - dry_r[i];
+                stem_l[i] = if dl.abs() > 1e-6 { soft_clip(dl) } else { 0.0 };
+                stem_r[i] = if dr.abs() > 1e-6 { soft_clip(dr) } else { 0.0 };
             }
         } else {
             let mut mask = vec![false; total_len];
@@ -1571,12 +2742,16 @@ pub fn render_effect_stems(
             for r in &eff_regions {
                 let pre_sec = if r.effect == EffectType::Stutter && r.params.stutter_lead_in {
                     r.params.rate.duration_secs(safe_bpm) * (r.params.repeats.clamp(1, 8) as f64)
+                } else if r.effect == EffectType::Riser && r.params.riser_lead_in {
+                    0.65 + (r.params.reverb.clamp(0.0, 1.0) as f64) * 3.10
                 } else {
                     0.0
                 };
-                let s = (((r.start_sec - pre_sec).max(0.0) * sr as f64).round() as usize).min(total_len);
+                let s = (((r.start_sec - pre_sec).max(0.0) * sr as f64).round() as usize)
+                    .min(total_len);
                 let tail_s = (estimate_tail_secs(r, safe_bpm) * sr as f64).round() as usize;
-                let e = (((r.end_sec.max(0.0) * sr as f64).round() as usize) + tail_s).min(total_len);
+                let e = (((r.end_sec.max(0.0) * sr as f64).round() as usize) + tail_s)
+                    .min(total_len);
                 for slot in mask.iter_mut().take(e).skip(s) {
                     *slot = true;
                 }
@@ -1590,7 +2765,14 @@ pub fn render_effect_stems(
             }
         }
         let clean_name = eff.name().replace(' ', "_");
-        stems.push((format!("{stem_idx:02}_{clean_name}"), RenderedBuffers { left: stem_l, right: stem_r, sample_rate: sr }));
+        stems.push((
+            format!("{stem_idx:02}_{clean_name}"),
+            RenderedBuffers {
+                left: stem_l,
+                right: stem_r,
+                sample_rate: sr,
+            },
+        ));
         stem_idx += 1;
     }
     stems

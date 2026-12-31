@@ -807,20 +807,34 @@ impl SharedState {
                                 * (region.params.repeats.clamp(1, 8) as f64)
                         } else if region.effect == EffectType::BackVerb {
                             0.45 + (region.params.reverb.clamp(0.0, 1.0) as f64) * 2.40
+                        } else if region.effect == EffectType::Riser && region.params.riser_lead_in {
+                            0.65 + (region.params.reverb.clamp(0.0, 1.0) as f64) * 3.10
                         } else {
                             0.0
                         };
                         let start = (((region.start_sec - pre_sec).max(0.0) * sr).round() as usize)
                             .min(rendered_len.saturating_sub(1));
                         let extra_tail = match region.effect {
-                            EffectType::Throw => (2.0 * sr) as usize,
+                            EffectType::Throw => (2.2 * sr) as usize,
+                            EffectType::Shimmer => (3.2 * sr) as usize,
+                            EffectType::Freeze => (2.6 * sr) as usize,
+                            EffectType::Riser => {
+                                if region.params.riser_lead_in {
+                                    (0.55 * sr) as usize
+                                } else {
+                                    (1.5 * sr) as usize
+                                }
+                            }
                             EffectType::Stutter
                             | EffectType::Deep
                             | EffectType::High
                             | EffectType::Reverse
                             | EffectType::Underwater
                             | EffectType::Halftime
-                            | EffectType::Harmonies => {
+                            | EffectType::Harmonies
+                            | EffectType::Formant
+                            | EffectType::Granular
+                            | EffectType::Orbit => {
                                 if region.params.reverb > 0.05 {
                                     (1.6 * sr) as usize
                                 } else {
@@ -1028,15 +1042,32 @@ impl SharedState {
 
             UiCommand::ExportStems => {
                 let (source, regions, bpm, base_name) = {
-                    let engine = self.engine.lock();
+                    let mut engine = self.engine.lock();
+                    if engine.source.is_empty() {
+                        return Err("Load or capture audio before exporting stems".to_string());
+                    }
+                    engine.status_message = "Rendering aligned stems...".to_string();
                     (engine.source.clone(), engine.snapshot.regions.clone(), engine.snapshot.bpm, engine.source.name.clone())
                 };
-                if source.is_empty() { return Err("Load or capture audio before exporting stems".to_string()); }
-                let stems = render_effect_stems(&source, &regions, bpm);
-                let (folder, count) = export_stems_folder(&stems, &base_name)?;
-                let mut engine = self.engine.lock();
-                engine.last_export_path = Some(folder.to_string_lossy().to_string());
-                engine.status_message = format!("Exported {count} aligned stems");
+                let weak = Arc::downgrade(self);
+                let _ = thread::Builder::new()
+                    .name("vantal-export-stems".to_string())
+                    .spawn(move || {
+                        let stems = render_effect_stems(&source, &regions, bpm);
+                        let res = export_stems_folder(&stems, &base_name);
+                        if let Some(shared) = weak.upgrade() {
+                            let mut engine = shared.engine.lock();
+                            match res {
+                                Ok((folder, count)) => {
+                                    engine.last_export_path = Some(folder.to_string_lossy().to_string());
+                                    engine.status_message = format!("Exported {count} aligned stems");
+                                }
+                                Err(err) => {
+                                    engine.status_message = format!("Stem export error: {err}");
+                                }
+                            }
+                        }
+                    });
             }
 
             UiCommand::DragOutStems => {
@@ -1263,7 +1294,9 @@ impl RenderWorker {
                             *w = new_audio;
                         }
                         shared.rendered_gen.store(next_gen, Ordering::Release);
-                        shared.is_rendering.store(false, Ordering::Release);
+                        if render_rx.is_empty() {
+                            shared.is_rendering.store(false, Ordering::Release);
+                        }
                     }
                     Err(RecvTimeoutError::Timeout) => {
                         if weak_shared.strong_count() == 0 {
