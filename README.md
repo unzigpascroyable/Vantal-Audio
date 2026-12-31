@@ -1,2 +1,148 @@
-# Vantal-Audio
-Paintable studio vocal &amp; audio effect canvas plugin written in Rust (nih_plug + wry) for VST3, CLAP, and Standalone. Features 16 paintable effects, per-region dynamics, reference beat auditioning, and native stem drag-out.
+<div align="center">
+
+# Vantal
+
+**Paint vocal and audio effects directly onto a waveform timeline.**  
+A studio effect canvas plugin built in Rust (`nih_plug` + native `wry` WebView) for **VST3**, **CLAP**, and **Standalone**.
+
+[![Formats](https://img.shields.io/badge/formats-VST3%20%7C%20CLAP%20%7C%20Standalone-111111?style=flat-square)](#quick-start)
+[![Rust](https://img.shields.io/badge/rust-2021-orange?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square)](#license)
+
+<!-- Replace with your actual screenshot or demo GIF (< 200 KB recommended) -->
+![Vantal waveform canvas interface showing painted effect regions](docs/preview.png)
+
+</div>
+
+---
+
+## Why Vantal?
+
+Instead of automating dozens of mixer tracks and send buses for vocal chops, stutters, and transitions, Vantal lets you capture or drop an audio track onto a canvas, brush effects directly where you want them, audition against your instrumental, and drag the rendered 24-bit result—or separated stems—straight back into your DAW.
+
+## Features
+
+- **16 Paintable Effects** — Brush effects onto the timeline with automatic non-overlapping lane packing, BPM grid snapping (40–240 BPM), and 64-level undo/redo.
+- **Per-Region Dynamics** — Shape every painted region individually with Gain (`-24 dB` to `+12 dB`) and draggable Fade-In / Fade-Out handles.
+- **Full-Track Capture & Import** — Auto-sync capture to DAW Play/Stop transport (up to 60 minutes) or drag-and-drop any `.wav` file.
+- **Reference Beat Auditioning** — Load an instrumental `.wav` to switch between **Solo** and **With Song** modes without baking the beat into exports.
+- **Native Drag-Out & Stem Export** — Drag the rendered 24-bit stereo mix or separated per-effect stems directly onto FL Studio's Playlist or any DAW timeline via Windows OLE drag-and-drop (reveals in Finder/file manager on macOS and Linux).
+- **Factory & User Presets** — Ships with curated presets per effect alongside persistent local user presets.
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Rust** stable toolchain (edition 2021)
+- A system WebView runtime (required by `wry`)
+
+<details>
+<summary>Platform-specific WebView requirements</summary>
+
+- **Windows**: WebView2 Runtime (preinstalled on Windows 10/11)
+- **macOS**: System WebKit (preinstalled)
+- **Linux**: `webkit2gtk` and `gtk3` development packages (e.g., `libwebkit2gtk-4.1-dev` and `libgtk-3-dev` on Debian/Ubuntu)
+
+</details>
+
+### Build VST3 & CLAP Bundles
+
+```bash
+git clone [https://github.com/your-username/vantal.git](https://github.com/your-username/vantal.git)
+cd vantal
+cargo xtask bundle vantal --release
+```
+
+Compiled plugins are written to `target/bundled/`:
+- `target/bundled/Vantal.vst3`
+- `target/bundled/Vantal.clap`
+
+### Run Standalone
+
+```bash
+cargo run --release --bin vantal-standalone
+```
+
+---
+
+## Workflow
+
+1. **Capture or Drop Audio** — Hit Play in your DAW to auto-capture up to 60 minutes of audio, or drag any `.wav` directly onto the canvas.
+2. **Load a Reference Beat (Optional)** — Drop your instrumental into the reference track to audition vocals in context.
+3. **Paint & Sculpt** — Pick one of the 16 effects, paint regions on the waveform, tweak per-region gain/fades, and adjust parameters or presets.
+4. **Drag Back to Your DAW** — Drag the rendered 24-bit mix or separated per-effect stems straight onto your timeline.
+
+---
+
+## Effects
+
+| Effect | What It Does |
+| :--- | :--- |
+| **Stutter** | Lead-in *S-s-so* vocal stutter, loop repeat & reverb |
+| **Throw** | Ping-pong dub delay & stereo tail |
+| **Deep** | Pitch down & dark low-end body |
+| **High** | Pitch up & airy top-end lift |
+| **Chop** | Tempo-synced smoothed trance gate |
+| **Dirt** | 4-mode saturation & distortion (Tube, Tape, Crush, Fuzz) |
+| **Phone** | Bandpass carbon mic & subtle grit |
+| **Doubler** | Haas stereo width & micro-detune |
+| **Tape Stop** | Hold-and-brake tape speed curve |
+| **Reverse** | Crossfaded time flip & bloom |
+| **BackVerb** | Reverse reverb swell leading into the word |
+| **Underwater** | Submerged 24 dB lowpass, liquid wobble & dark reverb |
+| **Halftime** | BPM-synced 0.5x half-speed slowdown & dark warmth |
+| **Tape Start** | Vinyl spin-up speed curve & filter sweep |
+| **Harmonies** | 2–4 voice scale-locked choir & stereo spread |
+| **Glitch** | Raw rhythmic slice repeat, gate & decay |
+
+---
+
+## Architecture & Specs
+
+<details>
+<summary>Project structure</summary>
+
+```text
+vantal/
+├── src/
+│   ├── lib.rs                 # Plugin entry point, real-time audio callback, VST3/CLAP exports
+│   ├── main.rs                # Standalone binary wrapper
+│   ├── editor.rs              # Native wry WebView host & IPC bridge
+│   ├── model.rs               # Effect types, parameters, lane packing, factory presets
+│   ├── state.rs               # Audio clips, 24-bit WAV codec, undo snapshots, plugin state
+│   ├── dsp/
+│   │   ├── worker.rs          # Lock-free background rendering worker & state sync
+│   │   ├── effects.rs         # DSP implementations for all 16 effects
+│   │   └── utils.rs           # Interpolation, filtering, soft clipping & DSP helpers
+│   ├── platform/
+│   │   └── drag_out.rs        # 24-bit WAV / stem export & Windows OLE drag-and-drop
+│   └── ui/
+│       └── index.html         # Single-file interactive waveform canvas UI
+├── xtask/                     # nih_plug_xtask plugin bundler
+├── bundler.toml               # Bundle metadata
+└── Cargo.toml
+```
+
+</details>
+
+<details>
+<summary>Technical specifications</summary>
+
+| Property | Value |
+| :--- | :--- |
+| **Plugin Formats** | VST3 (`VantalAudioFx001`), CLAP (`audio.vantal.vantal`), Standalone |
+| **Audio I/O Layouts** | Stereo (`2→2`), Mono-to-Stereo (`1→2`), Mono (`1→1`) |
+| **Export Format** | 24-bit PCM Stereo `.wav` |
+| **Max Capture / Import** | 60 minutes |
+| **Undo History** | 64 levels |
+| **BPM Range** | 40 – 240 BPM |
+
+</details>
+
+---
+
+## License
+
+Licensed under **GPL-3.0-or-later**. See `Cargo.toml` or the repository license file for details.
