@@ -2387,12 +2387,12 @@ fn render_spinback(
 
         for i in 0..n {
             let phase = ((i as f64) % period) / period;
-            let curve = if phase < 0.48 {
+           let curve = if phase < 0.48 {
                 let u = phase / 0.48;
-                (u * PI * 0.5).sin()
+                (u * std::f64::consts::PI * 0.5).sin()
             } else {
                 let u = (phase - 0.48) / 0.52;
-                ((1.0 - u) * PI * 0.5).sin()
+                ((1.0 - u) * std::f64::consts::PI * 0.5).sin()
             };
             let pos = (anchor + curve * scrub_amp).clamp(0.0, (n - 1) as f64);
             let sl = read_interpolated(in_l, pos);
