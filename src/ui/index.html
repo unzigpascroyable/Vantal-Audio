@@ -1,0 +1,3605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>VANTAL</title>
+<style>
+  :root {
+    --bg-void: #0E0E0D;
+    --bg-canvas: #111110;
+    --bg-surface: #161615;
+    --bg-raised: #1C1C1A;
+    --bg-hover: #232320;
+    --bg-active: #2A2A27;
+    --line-subtle: #22221F;
+    --line: #2B2B28;
+    --line-strong: #3E3E39;
+    --ink: #E8E6E1;
+    --ink-soft: #96938B;
+    --ink-muted: #5C5A54;
+    --rec: #C25B56;
+    --rec-bg: #261817;
+    --play: #6A9E78;
+    --play-bg: #18231B;
+    --busy: #C4A24E;
+    --font-sans: 'Inter', 'Helvetica Neue', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', 'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    line-height: 1.2;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    width: 100vw;
+    height: 100vh;
+    background: var(--bg-canvas);
+  }
+
+  button {
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink-soft);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background-color 70ms linear, color 70ms linear, border-color 70ms linear;
+  }
+
+  button:hover:not(:disabled) {
+    color: var(--ink);
+    background: var(--bg-hover);
+  }
+
+  button:active:not(:disabled) {
+    background: var(--bg-active);
+  }
+
+  button:disabled {
+    opacity: 0.30;
+    cursor: default;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── TOP CONSOLE RAIL ────────────────────────────────────────────── */
+  .topbar {
+    height: 44px;
+    min-height: 44px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+  }
+
+  .rail-group {
+    display: flex;
+    align-items: stretch;
+  }
+
+  .rail-cell {
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 8px;
+    border-right: 1px solid var(--line);
+  }
+
+  .rail-group.right .rail-cell {
+    border-right: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 14px;
+    border-right: 1px solid var(--line);
+  }
+
+  .brand-bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 12px;
+  }
+
+  .brand-bars i {
+    display: block;
+    width: 2px;
+    background: var(--ink);
+  }
+
+  .brand-bars i:nth-child(1) { height: 6px; opacity: 0.55; }
+  .brand-bars i:nth-child(2) { height: 12px; }
+  .brand-bars i:nth-child(3) { height: 8px; opacity: 0.8; }
+
+  .brand-word {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.24em;
+    color: var(--ink);
+  }
+
+  .state-readout {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 82px;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    color: var(--ink-soft);
+  }
+
+  .led {
+    width: 6px;
+    height: 6px;
+    background: var(--ink-muted);
+    flex-shrink: 0;
+  }
+
+  .led.ready { background: var(--play); }
+  .led.capturing { background: var(--rec); }
+  .led.rendering { background: var(--busy); }
+  .led.playing { background: var(--ink); }
+
+  .rail-btn {
+    height: 100%;
+    padding: 0 13px;
+    color: var(--ink-soft);
+    border-right: 1px solid var(--line-subtle);
+  }
+
+  .rail-btn:last-child {
+    border-right: 0;
+  }
+
+  .rail-btn.capture {
+    color: var(--ink);
+    min-width: 96px;
+  }
+
+  .rail-btn.capture.recording {
+    background: var(--rec-bg);
+    color: #EBC3C0;
+  }
+
+  .rec-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--rec);
+    flex-shrink: 0;
+  }
+
+  .rail-btn.play {
+    color: var(--ink);
+    min-width: 74px;
+  }
+
+  .rail-btn.play.playing {
+    background: var(--play-bg);
+    color: #CBE0D0;
+  }
+
+  .mode-tabs {
+    display: flex;
+    align-items: stretch;
+    height: 100%;
+  }
+
+  .mode-tab {
+    height: 100%;
+    padding: 0 12px;
+    font-size: 11px;
+    color: var(--ink-muted);
+    position: relative;
+  }
+
+  .mode-tab:hover {
+    color: var(--ink-soft);
+    background: transparent;
+  }
+
+  .mode-tab.active {
+    color: var(--ink);
+    background: var(--bg-raised);
+  }
+
+  .mode-tab.active::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--ink);
+  }
+
+  .bpm-cell {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 0 14px;
+    cursor: ns-resize;
+    border-left: 1px solid var(--line);
+    transition: background-color 70ms linear;
+  }
+
+  .bpm-cell:hover {
+    background: var(--bg-raised);
+  }
+
+  .bpm-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+    min-width: 48px;
+    text-align: right;
+  }
+
+  .bpm-unit {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    letter-spacing: 0.1em;
+    color: var(--ink-muted);
+  }
+
+  .snap-btn {
+    height: 100%;
+    padding: 0 12px;
+    border-left: 1px solid var(--line);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+  }
+
+  .snap-btn.active {
+    color: var(--ink);
+    background: var(--bg-raised);
+  }
+
+  .action-btn {
+    height: 100%;
+    padding: 0 12px;
+    border-left: 1px solid var(--line-subtle);
+    color: var(--ink-soft);
+  }
+
+  .action-btn.icon-only {
+    width: 38px;
+    padding: 0;
+  }
+
+  .action-btn.danger:hover:not(:disabled) {
+    color: #EBC3C0;
+    background: var(--rec-bg);
+  }
+
+  .action-btn.dragout {
+    color: var(--ink);
+    background: var(--bg-raised);
+    cursor: grab;
+  }
+
+  .action-btn.dragout:hover:not(:disabled) {
+    background: var(--bg-active);
+  }
+
+  .action-btn.dragout:active:not(:disabled) {
+    cursor: grabbing;
+  }
+
+  /* ── 16-BRUSH STUDIO MATRIX (8x2) ────────────────────────────────── */
+  .brushbar {
+    background: var(--bg-canvas);
+    border-bottom: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    grid-auto-rows: 30px;
+  }
+
+  .brush-btn {
+    height: 30px;
+    padding: 0 9px;
+    border-right: 1px solid var(--line-subtle);
+    border-bottom: 1px solid var(--line-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    position: relative;
+    color: var(--ink-soft);
+    background: var(--bg-canvas);
+  }
+
+  .brush-btn:nth-child(8n) { border-right: 0; }
+  .brush-btn:nth-child(n+9) { border-bottom: 0; }
+
+  .brush-btn:hover {
+    background: var(--bg-surface);
+    color: var(--ink);
+  }
+
+  .brush-btn.active {
+    background: var(--bg-raised);
+    color: var(--ink);
+  }
+
+  .brush-topbar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 2px;
+    opacity: 0;
+  }
+
+  .brush-btn.active .brush-topbar {
+    opacity: 1;
+  }
+
+  .brush-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .brush-swatch {
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+  }
+
+  .brush-name {
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .brush-meta {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10px;
+    color: var(--ink-muted);
+    flex-shrink: 0;
+  }
+
+  .brush-meta.count {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  /* ── OVERVIEW & TIMELINE ─────────────────────────────────────────── */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-void);
+  }
+
+  .overview-bar {
+    height: 30px;
+    min-height: 30px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: stretch;
+  }
+
+  .clip-strip {
+    width: 256px;
+    min-width: 256px;
+    padding: 0 0 0 12px;
+    border-right: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    overflow: hidden;
+  }
+
+  .clip-text {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .clip-remove-btn {
+    width: 28px;
+    height: 100%;
+    flex-shrink: 0;
+    border-left: 1px solid var(--line-subtle);
+    color: var(--ink-muted);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1;
+  }
+
+  .clip-remove-btn:hover:not(:disabled) {
+    background: var(--rec-bg);
+    color: #EBC3C0;
+  }
+
+  .clip-name {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .clip-specs {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10px;
+    color: var(--ink-muted);
+    white-space: nowrap;
+  }
+
+  .minimap-wrap {
+    flex: 1;
+    min-width: 0;
+    position: relative;
+    background: var(--bg-void);
+    cursor: ew-resize;
+  }
+
+  #minimapCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  .zoom-strip {
+    display: flex;
+    align-items: stretch;
+    border-left: 1px solid var(--line);
+  }
+
+  .zoom-btn {
+    width: 28px;
+    height: 100%;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-soft);
+    border-right: 1px solid var(--line-subtle);
+  }
+
+  .zoom-btn.fit {
+    width: auto;
+    padding: 0 10px;
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    border-right: 0;
+  }
+
+  .zoom-pct {
+    width: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10px;
+    color: var(--ink-soft);
+    border-right: 1px solid var(--line-subtle);
+  }
+
+  .timeline-stage {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    background: var(--bg-void);
+    overflow: hidden;
+  }
+
+  #timelineCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: crosshair;
+  }
+
+  .empty-state {
+    position: absolute;
+    inset: 28px 0 0 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    pointer-events: none;
+  }
+
+  .empty-state.hidden {
+    display: none;
+  }
+
+  .empty-cross {
+    width: 22px;
+    height: 22px;
+    position: relative;
+    opacity: 0.38;
+  }
+
+  .empty-cross::before,
+  .empty-cross::after {
+    content: '';
+    position: absolute;
+    background: var(--ink-soft);
+  }
+
+  .empty-cross::before {
+    left: 10px;
+    top: 0;
+    width: 1px;
+    height: 22px;
+  }
+
+  .empty-cross::after {
+    top: 10px;
+    left: 0;
+    height: 1px;
+    width: 22px;
+  }
+
+  .empty-headline {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-soft);
+    letter-spacing: 0.03em;
+  }
+
+  .empty-detail {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--ink-muted);
+    letter-spacing: 0.04em;
+  }
+
+  /* ── PRECISION INSPECTOR CONSOLE ─────────────────────────────────── */
+  .inspector {
+    height: 194px;
+    min-height: 194px;
+    background: var(--bg-surface);
+    border-top: 1px solid var(--line);
+    display: flex;
+    align-items: stretch;
+  }
+
+  .insp-left {
+    width: 256px;
+    min-width: 256px;
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .insp-head {
+    padding: 14px 16px 10px 16px;
+  }
+
+  .insp-eyebrow {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    color: var(--ink-muted);
+    margin-bottom: 10px;
+  }
+
+  .insp-title-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .insp-swatch {
+    width: 9px;
+    height: 9px;
+    flex-shrink: 0;
+  }
+
+  .insp-name {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+
+  .insp-tagline {
+    margin-top: 6px;
+    font-size: 11px;
+    color: var(--ink-soft);
+    line-height: 1.4;
+  }
+
+  .insp-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-top: 1px solid var(--line);
+  }
+
+  .insp-act-btn {
+    height: 31px;
+    font-size: 11px;
+    color: var(--ink-soft);
+    border-right: 1px solid var(--line-subtle);
+    border-bottom: 1px solid var(--line-subtle);
+    background: var(--bg-canvas);
+  }
+
+  .insp-act-btn:nth-child(2n) {
+    border-right: 0;
+  }
+
+  .insp-act-btn:nth-child(n+3) {
+    border-bottom: 0;
+  }
+
+  .insp-act-btn.active {
+    background: var(--bg-active);
+    color: var(--ink);
+  }
+
+  .insp-act-btn.danger:hover:not(:disabled) {
+    background: var(--rec-bg);
+    color: #EBC3C0;
+  }
+
+  .insp-rack {
+    flex: 1;
+    min-width: 0;
+    padding: 0 22px;
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    overflow-x: auto;
+  }
+
+  .rack-sep {
+    width: 1px;
+    height: 118px;
+    background: var(--line);
+    flex-shrink: 0;
+  }
+
+  /* Machined Rotary Encoders */
+  .knob-unit {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: 82px;
+    flex-shrink: 0;
+  }
+
+  .knob-label {
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+  }
+
+  .knob-svg {
+    width: 64px;
+    height: 64px;
+    cursor: ns-resize;
+    display: block;
+  }
+
+  .knob-readout {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink);
+    min-width: 60px;
+    text-align: center;
+    padding: 2px 4px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* Selector Matrices */
+  .matrix-module {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .module-caption {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+  }
+
+  .rate-matrix {
+    display: grid;
+    grid-template-columns: repeat(3, 52px);
+    border-top: 1px solid var(--line);
+    border-left: 1px solid var(--line);
+    background: var(--bg-canvas);
+  }
+
+  .dirt-matrix {
+    display: grid;
+    grid-template-columns: repeat(2, 74px);
+    border-top: 1px solid var(--line);
+    border-left: 1px solid var(--line);
+    background: var(--bg-canvas);
+  }
+
+  .stutter-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .mode-matrix {
+    display: grid;
+    grid-template-columns: 78px 62px;
+    border-top: 1px solid var(--line);
+    border-left: 1px solid var(--line);
+    background: var(--bg-canvas);
+  }
+
+  .repeat-stepper {
+    display: grid;
+    grid-template-columns: 34px 72px 34px;
+    border-top: 1px solid var(--line);
+    border-left: 1px solid var(--line);
+    background: var(--bg-canvas);
+  }
+
+  .repeat-val {
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+    border-right: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-raised);
+  }
+
+  .matrix-btn {
+    height: 30px;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10px;
+    color: var(--ink-soft);
+    border-right: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-canvas);
+    position: relative;
+  }
+
+  .matrix-btn:hover {
+    background: var(--bg-raised);
+    color: var(--ink);
+  }
+
+  .matrix-btn.active {
+    background: var(--bg-raised);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .matrix-btn.active::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--active-pigment, var(--ink));
+  }
+
+  /* TapeStop Vector Curve Scope */
+  .curve-module {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    flex-shrink: 0;
+  }
+
+  .curve-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .curve-readout {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10px;
+    color: var(--ink-soft);
+  }
+
+  #tapeCurveSvg {
+    width: 244px;
+    height: 118px;
+    background: var(--bg-void);
+    border: 1px solid var(--line);
+    display: block;
+    cursor: crosshair;
+  }
+
+  /* ── FOOTER STATUS STRIP ─────────────────────────────────────────── */
+  .footer {
+    height: 24px;
+    min-height: 24px;
+    background: var(--bg-canvas);
+    border-top: 1px solid var(--line);
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10px;
+    color: var(--ink-muted);
+  }
+
+  .footer-msg {
+    color: var(--ink-soft);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 48%;
+  }
+
+  .footer-msg.flash {
+    color: var(--ink);
+  }
+
+  .footer-hints {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
+  }
+
+  .footer-hints b {
+    color: var(--ink-soft);
+    font-weight: 500;
+  }
+
+  /* ── DRAG & DROP OVERLAY ─────────────────────────────────────────── */
+  .drop-overlay {
+    position: fixed;
+    inset: 0;
+    background: var(--bg-void);
+    opacity: 0.96;
+    z-index: 999;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+
+  .drop-overlay.visible {
+    display: flex;
+  }
+
+  .drop-frame {
+    width: 100%;
+    height: 100%;
+    border: 1px dashed var(--line-strong);
+    background: var(--bg-canvas);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .drop-title {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.22em;
+    color: var(--ink);
+  }
+
+  .drop-sub {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--ink-muted);
+    letter-spacing: 0.08em;
+  }
+
+  .beat-strip { display: flex; align-items: center; gap: 6px; padding: 0 8px; border-right: 1px solid var(--line); height: 100%; flex-shrink: 0; background: var(--bg-panel); }
+  .beat-btn { height: 22px; padding: 0 8px; border: 1px solid var(--line); background: var(--bg-raised); color: var(--ink-soft); font-size: 10px; font-weight: 600; letter-spacing: 0.04em; white-space: nowrap; }
+  .beat-btn:hover:not(:disabled) { color: var(--ink); background: var(--bg-active); }
+  .beat-btn.active { color: #EBC3C0; background: var(--rec-bg); border-color: #6B3633; }
+  .beat-name { max-width: 90px; font-family: var(--font-mono); font-size: 10px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .beat-slider { width: 54px; height: 4px; accent-color: #96938B; cursor: pointer; }
+  .preset-bar { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
+  .preset-select { flex: 1; min-width: 0; height: 24px; background: var(--bg-canvas); color: var(--ink); border: 1px solid var(--line); font-family: var(--font-mono); font-size: 10px; padding: 0 5px; outline: none; }
+  .preset-input { flex: 1; min-width: 0; height: 24px; background: var(--bg-canvas); color: var(--ink); border: 1px solid var(--ink-soft); font-family: var(--font-mono); font-size: 10px; padding: 0 6px; outline: none; display: none; }
+  .preset-mini-btn { height: 24px; padding: 0 7px; border: 1px solid var(--line); background: var(--bg-raised); color: var(--ink-soft); font-family: var(--font-mono); font-size: 10px; font-weight: 600; flex-shrink: 0; }
+  .preset-mini-btn:hover:not(:disabled) { background: var(--bg-active); color: var(--ink); }
+  .preset-mini-btn.danger:hover:not(:disabled) { background: var(--rec-bg); color: #EBC3C0; }
+  .harmony-matrix, .voice-matrix { display: grid; grid-template-columns: repeat(3, 58px); border-top: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--bg-canvas); }
+  #beatFileInput { display: none; }
+
+  #wavFileInput {
+    display: none;
+  }
+
+  @media (max-width: 1040px), (max-height: 640px) {
+    .topbar { height: 40px; min-height: 40px; }
+    .brand { padding: 0 10px; gap: 7px; }
+    .rail-cell { padding: 0 9px; }
+    .rail-btn { padding: 0 10px; }
+    .rail-btn.capture { min-width: 84px; }
+    .rail-btn.play { min-width: 64px; }
+    .mode-tab { padding: 0 9px; }
+    .action-btn { padding: 0 9px; }
+    .bpm-cell { padding: 0 10px; }
+    .brushbar { grid-auto-rows: 26px; }
+    .brush-btn { height: 26px; padding: 0 6px; }
+    .inspector { height: 172px; min-height: 172px; }
+    .insp-left { width: 224px; min-width: 224px; }
+    .insp-rack { padding: 0 14px; gap: 16px; }
+    .knob-unit { width: 72px; }
+    .knob-svg { width: 56px; height: 56px; }
+    .clip-strip { width: 224px; min-width: 224px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- TOP CONSOLE RAIL -->
+  <header class="topbar">
+    <div class="rail-group">
+      <div class="brand">
+        <span class="brand-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="brand-word">VANTAL</span>
+      </div>
+
+      <div class="rail-cell">
+        <div class="state-readout">
+          <span class="led" id="statusDot"></span>
+          <span id="statusText">IDLE</span>
+        </div>
+      </div>
+
+      <button id="btnCapture" class="rail-btn capture" title="Arm/Capture full DAW Playlist (syncs to Play, auto-stops on Stop, up to 60 min)">
+        <span class="rec-dot"></span>
+        <span id="captureLabel">Capture</span>
+      </button>
+
+      <button id="btnPlay" class="rail-btn play" title="Play / Stop (Space)">
+        <svg id="playIcon" width="9" height="9" viewBox="0 0 10 10" fill="currentColor">
+          <polygon points="2,1 9,5 2,9"></polygon>
+        </svg>
+        <span id="playLabel">Play</span>
+      </button>
+
+      <div class="mode-tabs" role="group" aria-label="Playback Mode">
+        <button id="btnModeSolo" class="mode-tab active">Solo</button>
+        <button id="btnModeSong" class="mode-tab">With Song</button>
+      </div>
+    </div>
+
+    <div class="rail-group right">
+      <button id="btnImport" class="action-btn" title="Import .wav audio file">Import WAV</button>
+      <button id="btnDragOut" class="action-btn dragout" title="Click and drag full mix directly onto FL Studio Playlist">
+        <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3">
+          <path d="M6 1.5V8.5M3.5 4L6 1.5L8.5 4M2 10.5H10"/>
+        </svg>
+        <span>Drag Out</span>
+      </button>
+      <button id="btnDragStems" class="action-btn dragout" title="Drag directly onto FL Studio Playlist to drop separated stems per effect (click to export folder)">
+        <span>Stems</span>
+      </button>
+      <button id="btnExport" class="action-btn" title="Export 24-bit rendered WAV and reveal in folder">Export</button>
+
+      <button id="btnSnap" class="snap-btn active" title="Snap painting and edits to 1/16 grid">
+        <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2">
+          <line x1="2" y1="1" x2="2" y2="11"/><line x1="6" y1="1" x2="6" y2="11"/><line x1="10" y1="1" x2="10" y2="11"/>
+        </svg>
+        <span>1/16</span>
+      </button>
+
+      <div id="bpmBox" class="bpm-cell" title="Drag vertically to set BPM (Shift = fine, double-click = 120)">
+        <span id="bpmVal" class="bpm-num">120.0</span>
+        <span class="bpm-unit">BPM</span>
+      </div>
+
+      <button id="btnUndo" class="action-btn icon-only" title="Undo (Ctrl+Z)">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+          <path d="M4.5 6.5H10.5C12.4 6.5 14 8.1 14 10C14 11.9 12.4 13.5 10.5 13.5H6"/>
+          <path d="M7 4L4 6.5L7 9"/>
+        </svg>
+      </button>
+      <button id="btnRedo" class="action-btn icon-only" title="Redo (Ctrl+Y)">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+          <path d="M11.5 6.5H5.5C3.6 6.5 2 8.1 2 10C2 11.9 3.6 13.5 5.5 13.5H10"/>
+          <path d="M9 4L12 6.5L9 9"/>
+        </svg>
+      </button>
+      <button id="btnClear" class="action-btn danger" title="Clear all painted effect regions">Clear</button>
+    </div>
+  </header>
+
+  <!-- 16 EFFECT BRUSHES -->
+  <nav class="brushbar" id="brushBar"></nav>
+
+  <!-- TIMELINE WORKSPACE -->
+  <main class="workspace">
+    <div class="overview-bar">
+      <div class="clip-strip">
+        <div class="clip-text">
+          <span class="clip-name" id="clipName">No audio loaded</span>
+          <span class="clip-specs" id="clipInfo">0.00s</span>
+        </div>
+        <button id="btnRemoveAudio" class="clip-remove-btn" title="Remove loaded WAV audio" disabled>&times;</button>
+      </div>
+      <div class="beat-strip">
+        <button id="btnLoadBeat" class="beat-btn" title="Load reference instrumental (.wav) for Solo/Audition context (never baked into exports)">+ Beat</button>
+        <span class="beat-name" id="beatName" style="display:none"></span>
+        <button id="btnBeatMute" class="beat-btn" title="Mute/unmute reference beat" style="display:none">M</button>
+        <input id="beatGainSlider" class="beat-slider" type="range" min="0" max="150" value="70" title="Reference beat monitor level" style="display:none" />
+        <button id="btnRemoveBeat" class="beat-btn" title="Remove reference beat" style="display:none">&times;</button>
+      </div>
+      <div class="minimap-wrap" id="minimapWrap">
+        <canvas id="minimapCanvas"></canvas>
+      </div>
+      <div class="zoom-strip">
+        <button id="btnZoomOut" class="zoom-btn" title="Zoom out">-</button>
+        <span class="zoom-pct" id="zoomReadout">100%</span>
+        <button id="btnZoomIn" class="zoom-btn" title="Zoom in">+</button>
+        <button id="btnZoomFit" class="zoom-btn fit" title="Fit full clip">FIT</button>
+      </div>
+    </div>
+
+    <div class="timeline-stage" id="timelineStage">
+      <canvas id="timelineCanvas"></canvas>
+      <div class="empty-state" id="emptyOverlay">
+        <div class="empty-cross"></div>
+        <div class="empty-headline">Drop a .wav file anywhere or arm Capture</div>
+        <div class="empty-detail">SELECT A BRUSH ABOVE AND DRAG ACROSS THE WAVEFORM TO PAINT EFFECTS</div>
+      </div>
+    </div>
+  </main>
+
+  <!-- PRECISION INSPECTOR CONSOLE -->
+  <section class="inspector">
+    <div class="insp-left">
+      <div class="insp-head">
+        <div class="insp-eyebrow" id="inspEyebrow">BRUSH PRESET · NEW REGIONS</div>
+        <div class="insp-title-row">
+          <span class="insp-swatch" id="inspColorBar"></span>
+          <span class="insp-name" id="inspName">Stutter</span>
+        </div>
+        <div class="insp-tagline" id="inspTagline">Lead-in S-s-so vocal stutter &amp; loop repeat</div>
+        <div class="preset-bar">
+          <select id="presetSelect" class="preset-select" title="Load preset for current effect"></select>
+          <input id="presetNameInput" class="preset-input" type="text" maxlength="36" placeholder="Preset name..." />
+          <button id="btnSavePreset" class="preset-mini-btn" title="Save current settings as a preset">Save</button>
+          <button id="btnDeletePreset" class="preset-mini-btn danger" title="Delete selected user preset" disabled>&times;</button>
+        </div>
+      </div>
+
+      <div class="insp-actions">
+        <button id="btnAudition" class="insp-act-btn" title="Audition selected region">Audition</button>
+        <button id="btnDuplicate" class="insp-act-btn" title="Duplicate selected region">Duplicate</button>
+        <button id="btnBypass" class="insp-act-btn" title="Toggle region bypass">Bypass</button>
+        <button id="btnDelete" class="insp-act-btn danger" title="Delete selected region (Del)">Delete</button>
+      </div>
+    </div>
+
+    <div class="insp-rack" id="inspRack"></div>
+  </section>
+
+  <!-- STATUS & SHORTCUT FOOTER -->
+  <footer class="footer">
+    <span class="footer-msg" id="footerMsg">Ready — drop a .wav file or press Capture</span>
+    <span class="footer-hints">
+      <span><b>Space</b> Play</span>
+      <span><b>Wheel</b> Zoom</span>
+      <span><b>Alt+Drag</b> Pan</span>
+      <span><b>RMB</b> Delete</span>
+      <span><b>1–0</b> Brushes</span>
+      <span><b>Shift</b> Fine</span>
+    </span>
+  </footer>
+</div>
+
+<input type="file" id="wavFileInput" accept=".wav,audio/wav" />
+<input type="file" id="beatFileInput" accept=".wav,audio/wav" />
+
+<div class="drop-overlay" id="dropOverlay">
+  <div class="drop-frame">
+    <div class="drop-title">DROP WAV FILE</div>
+    <div class="drop-sub">16 / 24 / 32-BIT PCM OR FLOAT · MONO / STEREO</div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  let meta = null;
+  const effectByKind = {};
+  let appState = null;
+  let peaksData = { generation: -1, bin_size: 256, sample_rate: 44100, total_samples: 0, duration_sec: 0, peaks: [] };
+  let beatPeaksData = { generation: -1, bin_size: 256, sample_rate: 44100, total_samples: 0, duration_sec: 0, peaks: [] };
+  let presetNamingMode = false;
+
+  let viewStart = 0.0;
+  let viewEnd = 1.0;
+
+  let playheadSec = 0.0;
+  let lastStatePollMs = performance.now();
+  let lastSyncedGen = -1;
+  let lastInspectorKey = '';
+
+  let dragOp = null;
+  let hoverRegionId = null;
+
+  const elStatusDot = document.getElementById('statusDot');
+  const elStatusText = document.getElementById('statusText');
+  const elBtnCapture = document.getElementById('btnCapture');
+  const elCaptureLabel = document.getElementById('captureLabel');
+  const elBtnPlay = document.getElementById('btnPlay');
+  const elPlayIcon = document.getElementById('playIcon');
+  const elPlayLabel = document.getElementById('playLabel');
+  const elBtnModeSolo = document.getElementById('btnModeSolo');
+  const elBtnModeSong = document.getElementById('btnModeSong');
+  const elBtnImport = document.getElementById('btnImport');
+  const elBtnExport = document.getElementById('btnExport');
+  const elBtnDragOut = document.getElementById('btnDragOut');
+  const elBtnDragStems = document.getElementById('btnDragStems');
+  const elBtnLoadBeat = document.getElementById('btnLoadBeat');
+  const elBeatName = document.getElementById('beatName');
+  const elBtnBeatMute = document.getElementById('btnBeatMute');
+  const elBeatGainSlider = document.getElementById('beatGainSlider');
+  const elBtnRemoveBeat = document.getElementById('btnRemoveBeat');
+  const elBeatFileInput = document.getElementById('beatFileInput');
+  const elPresetSelect = document.getElementById('presetSelect');
+  const elPresetNameInput = document.getElementById('presetNameInput');
+  const elBtnSavePreset = document.getElementById('btnSavePreset');
+  const elBtnDeletePreset = document.getElementById('btnDeletePreset');
+  const elBtnSnap = document.getElementById('btnSnap');
+  const elBpmBox = document.getElementById('bpmBox');
+  const elBpmVal = document.getElementById('bpmVal');
+  const elBtnUndo = document.getElementById('btnUndo');
+  const elBtnRedo = document.getElementById('btnRedo');
+  const elBtnClear = document.getElementById('btnClear');
+  const elBrushBar = document.getElementById('brushBar');
+  const elClipName = document.getElementById('clipName');
+  const elClipInfo = document.getElementById('clipInfo');
+  const elBtnRemoveAudio = document.getElementById('btnRemoveAudio');
+  const elMinimapWrap = document.getElementById('minimapWrap');
+  const elMinimapCanvas = document.getElementById('minimapCanvas');
+  const elTimelineStage = document.getElementById('timelineStage');
+  const elTimelineCanvas = document.getElementById('timelineCanvas');
+  const elEmptyOverlay = document.getElementById('emptyOverlay');
+  const elZoomOut = document.getElementById('btnZoomOut');
+  const elZoomIn = document.getElementById('btnZoomIn');
+  const elZoomFit = document.getElementById('btnZoomFit');
+  const elZoomReadout = document.getElementById('zoomReadout');
+  const elInspEyebrow = document.getElementById('inspEyebrow');
+  const elInspColorBar = document.getElementById('inspColorBar');
+  const elInspName = document.getElementById('inspName');
+  const elInspTagline = document.getElementById('inspTagline');
+  const elInspRack = document.getElementById('inspRack');
+  const elBtnAudition = document.getElementById('btnAudition');
+  const elBtnDuplicate = document.getElementById('btnDuplicate');
+  const elBtnBypass = document.getElementById('btnBypass');
+  const elBtnDelete = document.getElementById('btnDelete');
+  const elWavInput = document.getElementById('wavFileInput');
+  const elDropOverlay = document.getElementById('dropOverlay');
+  const elFooterMsg = document.getElementById('footerMsg');
+
+  const RULER_H = 28;
+  const LANE_TOP_PAD = 10;
+  const LANE_GAP = 5;
+  const MIN_REGION_SEC = 0.04;
+
+  function pctFmt(v) { return Math.round(v * 100) + '%'; }
+  function semiFmt(v) {
+    const r = Math.round(v * 2) / 2;
+    return (r > 0 ? '+' : '') + r.toFixed(r % 1 === 0 ? 0 : 1) + ' st';
+  }
+  function bendFmt(v) {
+    return (v >= 0 ? '+' : '') + v.toFixed(2);
+  }
+  function panFmt(v) {
+    const p = Math.round(v * 100);
+    if (Math.abs(p) <= 2) return 'C';
+    return (p < 0 ? 'L' : 'R') + Math.abs(p);
+  }
+  function dbFmt(v) {
+    const r = Math.round(v * 10) / 10;
+    return (r > 0 ? '+' : '') + r.toFixed(1) + ' dB';
+  }
+
+  const EFFECT_SPECS = {
+    Stutter: {
+      stutterControls: true,
+      rate: true,
+      knobs: [
+        { key: 'fade_in', label: 'Fade In', min: 0, max: 1, fmt: pctFmt },
+        { key: 'pan', label: 'Pan', min: -1, max: 1, fmt: panFmt },
+        { key: 'reverb', label: 'Reverb', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Level', min: 0, max: 1, fmt: pctFmt },
+        { key: 'duty', label: 'Gate', min: 0.10, max: 0.95, fmt: pctFmt },
+      ],
+    },
+    Throw: {
+      rate: true,
+      knobs: [
+        { key: 'mix', label: 'Send', min: 0, max: 1, fmt: pctFmt },
+        { key: 'feedback', label: 'Feedback', min: 0, max: 0.92, fmt: pctFmt },
+        { key: 'tone', label: 'Filter', min: 0, max: 1, fmt: pctFmt },
+        { key: 'width', label: 'Ping-Pong', min: 0, max: 1, fmt: pctFmt },
+        { key: 'reverb', label: 'Reverb', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Deep: {
+      knobs: [
+        { key: 'pitch_semitones', label: 'Pitch', min: -12, max: -1, step: 0.5, fmt: semiFmt },
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+        { key: 'reverb', label: 'Space', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    High: {
+      knobs: [
+        { key: 'pitch_semitones', label: 'Pitch', min: 1, max: 12, step: 0.5, fmt: semiFmt },
+        { key: 'tone', label: 'Air', min: 0, max: 1, fmt: pctFmt },
+        { key: 'reverb', label: 'Space', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Chop: {
+      rate: true,
+      knobs: [
+        { key: 'duty', label: 'Duty', min: 0.10, max: 0.95, fmt: pctFmt },
+        { key: 'depth', label: 'Depth', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Dirt: {
+      dirtType: true,
+      knobs: [
+        { key: 'drive', label: 'Drive', min: 0, max: 1, fmt: pctFmt },
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Phone: {
+      knobs: [
+        { key: 'tone', label: 'Band', min: 0, max: 1, fmt: pctFmt },
+        { key: 'drive', label: 'Drive', min: 0, max: 1, fmt: pctFmt },
+        { key: 'depth', label: 'Crackle', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Doubler: {
+      knobs: [
+        { key: 'width', label: 'Width', min: 0, max: 1, fmt: pctFmt },
+        { key: 'depth', label: 'Detune', min: 0, max: 1, fmt: pctFmt },
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    TapeStop: {
+      tapeCurve: true,
+      knobs: [
+        { key: 'start_hold', label: 'Hold', min: 0, max: 0.85, fmt: pctFmt },
+        { key: 'bend', label: 'Bend', min: -1, max: 1, fmt: bendFmt },
+        { key: 'tone', label: 'Darken', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Reverse: {
+      knobs: [
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+        { key: 'reverb', label: 'Bloom', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    BackVerb: {
+      knobs: [
+        { key: 'reverb', label: 'Length', min: 0, max: 1, fmt: v => (0.45 + v * 2.40).toFixed(2) + 's' },
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+        { key: 'width', label: 'Width', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Level', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Underwater: {
+      knobs: [
+        { key: 'tone', label: 'Cutoff', min: 0, max: 1, fmt: v => Math.round(240 * Math.pow(7.5, v)) + ' Hz' },
+        { key: 'depth', label: 'Wobble', min: 0, max: 1, fmt: pctFmt },
+        { key: 'reverb', label: 'Space', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Halftime: {
+      rate: true,
+      knobs: [
+        { key: 'duty', label: 'Smooth', min: 0.10, max: 0.95, fmt: pctFmt },
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+        { key: 'reverb', label: 'Space', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    TapeStart: {
+      tapeCurve: 'start',
+      knobs: [
+        { key: 'start_hold', label: 'Hold', min: 0, max: 0.85, fmt: pctFmt },
+        { key: 'bend', label: 'Bend', min: -1, max: 1, fmt: bendFmt },
+        { key: 'tone', label: 'Darken', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Harmonies: {
+      harmonyControls: true,
+      knobs: [
+        { key: 'width', label: 'Width', min: 0, max: 1, fmt: pctFmt },
+        { key: 'tone', label: 'Air', min: 0, max: 1, fmt: pctFmt },
+        { key: 'reverb', label: 'Space', min: 0, max: 1, fmt: pctFmt },
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+    Glitch: {
+      rate: true,
+      knobs: [
+        { key: 'mix', label: 'Mix', min: 0, max: 1, fmt: pctFmt },
+        { key: 'duty', label: 'Gate', min: 0.10, max: 0.95, fmt: pctFmt },
+        { key: 'depth', label: 'Decay', min: 0, max: 1, fmt: pctFmt },
+        { key: 'tone', label: 'Tone', min: 0, max: 1, fmt: pctFmt },
+      ],
+    },
+  };
+
+  let flashTimer = null;
+  function setFooterStatus(msg, flash) {
+    if (!msg) return;
+    elFooterMsg.textContent = msg;
+    if (flash) {
+      elFooterMsg.classList.add('flash');
+      clearTimeout(flashTimer);
+      flashTimer = setTimeout(() => elFooterMsg.classList.remove('flash'), 1600);
+    }
+  }
+
+  async function apiGet(path) {
+    const res = await fetch(path, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+  }
+
+  let cmdInFlight = Promise.resolve();
+  function sendCmd(payload) {
+    cmdInFlight = cmdInFlight.then(async () => {
+      try {
+        const res = await fetch('/api/cmd', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setFooterStatus(data.error || 'Command failed', true);
+          return;
+        }
+        applyState(data, payload.cmd === 'export_wav');
+      } catch (err) {
+        console.error('cmd error:', err);
+      }
+    });
+    return cmdInFlight;
+  }
+
+  async function uploadWavFile(file) {
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const res = await fetch('/api/load_wav?name=' + encodeURIComponent(file.name), {
+        method: 'POST',
+        headers: { 'X-Filename': encodeURIComponent(file.name) },
+        body: buf,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFooterStatus(data.error || 'Failed to load WAV', true);
+        return;
+      }
+      viewStart = 0.0;
+      viewEnd = 1.0;
+      applyState(data, true);
+    } catch (err) {
+      setFooterStatus('Error loading WAV file', true);
+    }
+  }
+
+  async function fetchPeaks() {
+    try {
+      const p = await apiGet('/api/peaks');
+      peaksData = p;
+      lastSyncedGen = p.generation;
+    } catch (err) {
+      console.error('peaks error:', err);
+    }
+  }
+
+  async function fetchBeatPeaks() {
+    try {
+      const p = await apiGet('/api/beat_peaks');
+      beatPeaksData = p;
+    } catch (err) {
+      console.error('beat peaks error:', err);
+    }
+  }
+
+  function applyState(st, flashStatus) {
+    const prevDur = appState ? appState.duration_sec : 0;
+    const prevMsg = appState ? appState.status_message : '';
+    appState = st;
+    playheadSec = st.playhead_sec || 0;
+    lastStatePollMs = performance.now();
+
+    if (st.duration_sec > 0 && prevDur === 0) {
+      viewStart = 0.0;
+      viewEnd = 1.0;
+    }
+
+    if (st.rendered_gen !== lastSyncedGen) {
+      fetchPeaks();
+    }
+    if (st.beat_gen !== beatPeaksData.generation) {
+      fetchBeatPeaks();
+    }
+
+    if (st.status_message && (flashStatus || st.status_message !== prevMsg)) {
+      setFooterStatus(st.status_message, !!flashStatus || st.status_message !== prevMsg);
+    }
+
+    updateTopBar();
+    updateBrushBar();
+    updateInspectorIfNeeded(false);
+  }
+
+  function formatChrono(sec) {
+    const s = Math.max(0, sec);
+    const mins = Math.floor(s / 60);
+    const rem = s - mins * 60;
+    return String(mins).padStart(2, '0') + ':' + rem.toFixed(1).padStart(4, '0');
+  }
+
+  function updateTopBar() {
+    if (!appState) return;
+
+    elStatusDot.className = 'led';
+    if (appState.is_capturing && appState.is_capture_armed) {
+      elStatusDot.classList.add('rendering');
+      elStatusText.textContent = 'ARMED';
+    } else if (appState.is_capturing) {
+      elStatusDot.classList.add('capturing');
+      elStatusText.textContent = 'REC ' + formatChrono(appState.capture_sec);
+    } else if (appState.is_rendering) {
+      elStatusDot.classList.add('rendering');
+      elStatusText.textContent = 'RENDER';
+    } else if (appState.playing || appState.auditioning) {
+      elStatusDot.classList.add('playing');
+      elStatusText.textContent = appState.auditioning ? 'AUDITION' : 'PLAY';
+    } else if (appState.has_audio) {
+      elStatusDot.classList.add('ready');
+      elStatusText.textContent = 'READY';
+    } else {
+      elStatusText.textContent = 'IDLE';
+    }
+
+    elBtnCapture.classList.toggle('recording', appState.is_capturing);
+    if (appState.is_capturing && appState.is_capture_armed) {
+      elCaptureLabel.textContent = 'Play DAW...';
+    } else if (appState.is_capturing) {
+      elCaptureLabel.textContent = 'Stop ' + formatChrono(appState.capture_sec);
+    } else {
+      elCaptureLabel.textContent = 'Capture';
+    }
+
+    const isPlaying = appState.playing || appState.auditioning;
+    elBtnPlay.classList.toggle('playing', isPlaying);
+    elBtnPlay.disabled = !appState.has_audio || appState.is_capturing;
+    elPlayLabel.textContent = isPlaying ? 'Stop' : 'Play';
+    elPlayIcon.innerHTML = isPlaying
+      ? '<rect x="1.5" y="1.5" width="7" height="7"></rect>'
+      : '<polygon points="2,1 9,5 2,9"></polygon>';
+
+    elBtnModeSolo.classList.toggle('active', appState.mode === 'Solo');
+    elBtnModeSong.classList.toggle('active', appState.mode === 'WithSong');
+
+    elBtnExport.disabled = !appState.has_audio;
+    elBtnDragOut.disabled = !appState.has_audio;
+    elBtnDragStems.disabled = !appState.has_audio;
+    const hasBeat = !!appState.has_beat;
+    elBtnLoadBeat.textContent = hasBeat ? 'Beat' : '+ Beat';
+    elBeatName.style.display = hasBeat ? '' : 'none';
+    elBtnBeatMute.style.display = hasBeat ? '' : 'none';
+    elBeatGainSlider.style.display = hasBeat ? '' : 'none';
+    elBtnRemoveBeat.style.display = hasBeat ? '' : 'none';
+    if (hasBeat) {
+      elBeatName.textContent = appState.beat_name || 'Beat';
+      elBeatName.title = appState.beat_name || 'Reference Beat';
+      elBtnBeatMute.classList.toggle('active', !!appState.beat_muted);
+      const gPct = Math.round((appState.beat_gain != null ? appState.beat_gain : 0.70) * 100);
+      if (document.activeElement !== elBeatGainSlider) elBeatGainSlider.value = String(gPct);
+    }
+    elBtnRemoveAudio.disabled = !appState.has_audio;
+    elBtnSnap.classList.toggle('active', !!appState.snap);
+    elBpmVal.textContent = (appState.bpm || 120).toFixed(1);
+    elBtnUndo.disabled = !appState.can_undo;
+    elBtnRedo.disabled = !appState.can_redo;
+    elBtnClear.disabled = !appState.regions || appState.regions.length === 0;
+
+    if (appState.has_audio) {
+      elClipName.textContent = appState.audio_name || 'Audio Clip';
+      const dStr = appState.duration_sec >= 60 ? formatChrono(appState.duration_sec) : (appState.duration_sec.toFixed(2) + 's');
+      elClipInfo.textContent = dStr + ' · ' + (Math.round(appState.sample_rate / 100) / 10) + 'kHz';
+      elEmptyOverlay.classList.add('hidden');
+    } else {
+      elClipName.textContent = 'No audio loaded';
+      elClipInfo.textContent = '0.00s';
+      elEmptyOverlay.classList.remove('hidden');
+    }
+
+    const span = Math.max(0.01, viewEnd - viewStart);
+    elZoomReadout.textContent = Math.round(100 / span) + '%';
+  }
+
+  function buildBrushBar() {
+    elBrushBar.innerHTML = '';
+    meta.effects.forEach((eff, idx) => {
+      const btn = document.createElement('button');
+      btn.className = 'brush-btn';
+      btn.dataset.kind = eff.kind;
+      btn.dataset.keyHint = idx < 9 ? String(idx + 1) : (idx === 9 ? '0' : '');
+      btn.title = eff.name + ' (' + btn.dataset.keyHint + ') — ' + eff.tagline;
+      btn.innerHTML =
+        '<span class="brush-topbar" style="background:' + eff.color + '"></span>' +
+        '<span class="brush-left">' +
+          '<span class="brush-swatch" style="background:' + eff.color + '"></span>' +
+          '<span class="brush-name">' + eff.name + '</span>' +
+        '</span>' +
+        '<span class="brush-meta" data-count="' + eff.kind + '">' + btn.dataset.keyHint + '</span>';
+      btn.addEventListener('click', () => {
+        sendCmd({ cmd: 'select_brush', effect: eff.kind });
+      });
+      elBrushBar.appendChild(btn);
+    });
+  }
+
+  function updateBrushBar() {
+    if (!appState || !meta) return;
+    const counts = {};
+    for (const r of appState.regions) {
+      counts[r.effect] = (counts[r.effect] || 0) + 1;
+    }
+    const buttons = elBrushBar.querySelectorAll('.brush-btn');
+    for (const btn of buttons) {
+      const k = btn.dataset.kind;
+      btn.classList.toggle('active', appState.active_brush === k);
+      const c = counts[k] || 0;
+      const badge = btn.querySelector('.brush-meta');
+      if (c > 0) {
+        badge.textContent = String(c);
+        badge.classList.add('count');
+      } else {
+        badge.textContent = btn.dataset.keyHint;
+        badge.classList.remove('count');
+      }
+    }
+  }
+
+  function getSelectedRegion() {
+    if (!appState || appState.selected_region_id == null) return null;
+    return appState.regions.find(r => r.id === appState.selected_region_id) || null;
+  }
+
+  function getActiveInspectorContext() {
+    const sel = getSelectedRegion();
+    if (sel) {
+      return {
+        isRegion: true,
+        region: sel,
+        effect: sel.effect,
+        params: sel.params,
+        meta: effectByKind[sel.effect],
+      };
+    }
+    const eff = appState ? appState.active_brush : 'Stutter';
+    const params = (appState && appState.brush_defaults && appState.brush_defaults[eff])
+      ? appState.brush_defaults[eff]
+      : effectByKind[eff].default_params;
+    return {
+      isRegion: false,
+      region: null,
+      effect: eff,
+      params: params,
+      meta: effectByKind[eff],
+    };
+  }
+
+  let activeParamDrag = false;
+
+  function formatEyebrow(ctx) {
+    if (ctx.isRegion) {
+      const idStr = String(ctx.region.id).padStart(2, '0');
+      return 'REGION ' + idStr + '  ·  ' + ctx.region.start_sec.toFixed(2) + 's – ' + ctx.region.end_sec.toFixed(2) + 's';
+    }
+    return 'BRUSH PRESET  ·  NEW REGIONS';
+  }
+
+  function updateInspectorIfNeeded(force) {
+    if (!appState || !meta) return;
+    const ctx = getActiveInspectorContext();
+    if (!ctx.meta) return;
+
+    elInspEyebrow.textContent = formatEyebrow(ctx);
+    elInspColorBar.style.background = ctx.meta.color;
+    elInspName.textContent = ctx.meta.name;
+    elInspTagline.textContent = ctx.meta.tagline;
+
+    elBtnAudition.disabled = !ctx.isRegion || !appState.has_audio;
+    elBtnDuplicate.disabled = !ctx.isRegion;
+    elBtnBypass.disabled = !ctx.isRegion;
+    elBtnDelete.disabled = !ctx.isRegion;
+    elBtnBypass.classList.toggle('active', !!(ctx.isRegion && ctx.region.bypassed));
+    elBtnBypass.textContent = (ctx.isRegion && ctx.region.bypassed) ? 'Bypassed' : 'Bypass';
+
+    const key = (ctx.isRegion ? ('R:' + ctx.region.id) : ('B:' + ctx.effect)) + ':' + ctx.effect;
+    if (force || key !== lastInspectorKey) {
+      lastInspectorKey = key;
+      rebuildInspectorRack(ctx);
+      refreshPresetSelector(ctx);
+    } else if (!activeParamDrag) {
+      syncInspectorValues(ctx);
+      refreshPresetSelector(ctx);
+    }
+  }
+
+  function refreshPresetSelector(ctx) {
+    if (!appState || !appState.presets || presetNamingMode) return;
+    const list = appState.presets.filter(p => p.effect === ctx.effect);
+    const prevVal = elPresetSelect.value;
+    elPresetSelect.innerHTML = '<option value="">Presets (' + list.length + ')</option>';
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      const opt = document.createElement('option');
+      opt.value = (p.factory ? 'F:' : 'U:') + p.name;
+      opt.textContent = (p.factory ? '★ ' : '• ') + p.name;
+      elPresetSelect.appendChild(opt);
+    }
+    if ([...elPresetSelect.options].some(o => o.value === prevVal)) elPresetSelect.value = prevVal;
+    else elPresetSelect.value = '';
+    elBtnDeletePreset.disabled = !elPresetSelect.value.startsWith('U:');
+  }
+
+  function commitParamChange(ctx, nextParams, pushUndo) {
+    if (ctx.isRegion) {
+      ctx.region.params = nextParams;
+      sendCmd({
+        cmd: 'update_region_params',
+        id: ctx.region.id,
+        params: nextParams,
+        push_undo: !!pushUndo,
+      });
+    } else {
+      appState.brush_defaults[ctx.effect] = nextParams;
+      sendCmd({
+        cmd: 'update_brush_params',
+        effect: ctx.effect,
+        params: nextParams,
+      });
+    }
+  }
+
+  function appendSeparator() {
+    const sep = document.createElement('div');
+    sep.className = 'rack-sep';
+    elInspRack.appendChild(sep);
+  }
+
+  function rebuildInspectorRack(ctx) {
+    elInspRack.innerHTML = '';
+    const spec = EFFECT_SPECS[ctx.effect];
+    if (!spec) return;
+    const color = ctx.meta.color;
+    let hasLeftModule = false;
+
+    if (spec.stutterControls) {
+      hasLeftModule = true;
+      const col = document.createElement('div');
+      col.className = 'stutter-col';
+
+      const modeMod = document.createElement('div');
+      modeMod.className = 'matrix-module';
+      modeMod.innerHTML =
+        '<div class="module-caption">Style</div>' +
+        '<div class="mode-matrix">' +
+          '<button class="matrix-btn" data-stutter-mode="lead">S-s-so</button>' +
+          '<button class="matrix-btn" data-stutter-mode="loop">Loop</button>' +
+        '</div>';
+      for (const b of modeMod.querySelectorAll('[data-stutter-mode]')) {
+        b.style.setProperty('--active-pigment', color);
+        b.addEventListener('click', () => {
+          const cur = getActiveInspectorContext();
+          const isLead = b.dataset.stutterMode === 'lead';
+          const next = Object.assign({}, cur.params, { stutter_lead_in: isLead });
+          commitParamChange(cur, next, true);
+          syncInspectorValues(getActiveInspectorContext());
+        });
+      }
+
+      const repMod = document.createElement('div');
+      repMod.className = 'matrix-module';
+      repMod.innerHTML =
+        '<div class="module-caption">Repeats</div>' +
+        '<div class="repeat-stepper">' +
+          '<button class="matrix-btn" data-rep-step="-1">-</button>' +
+          '<div class="repeat-val" data-role="rep-val">2</div>' +
+          '<button class="matrix-btn" data-rep-step="1">+</button>' +
+        '</div>';
+      for (const b of repMod.querySelectorAll('[data-rep-step]')) {
+        b.addEventListener('click', () => {
+          const cur = getActiveInspectorContext();
+          const delta = parseInt(b.dataset.repStep, 10);
+          const curRep = cur.params.repeats || 2;
+          const nextRep = Math.max(1, Math.min(8, curRep + delta));
+          if (nextRep !== curRep) {
+            const next = Object.assign({}, cur.params, { repeats: nextRep });
+            commitParamChange(cur, next, true);
+            syncInspectorValues(getActiveInspectorContext());
+          }
+        });
+      }
+
+      col.appendChild(modeMod);
+      col.appendChild(repMod);
+      elInspRack.appendChild(col);
+    }
+
+    if (spec.rate) {
+      hasLeftModule = true;
+      const mod = document.createElement('div');
+      mod.className = 'matrix-module';
+      mod.innerHTML = '<div class="module-caption">Sync Rate</div><div class="rate-matrix"></div>';
+      const grid = mod.querySelector('.rate-matrix');
+      for (const rate of meta.sync_rates) {
+        const b = document.createElement('button');
+        b.className = 'matrix-btn';
+        b.dataset.rate = rate;
+        b.textContent = rate;
+        b.style.setProperty('--active-pigment', color);
+        if (ctx.params.rate === rate) b.classList.add('active');
+        b.addEventListener('click', () => {
+          const cur = getActiveInspectorContext();
+          const next = Object.assign({}, cur.params, { rate: rate });
+          commitParamChange(cur, next, true);
+          syncInspectorValues(getActiveInspectorContext());
+        });
+        grid.appendChild(b);
+      }
+      elInspRack.appendChild(mod);
+    }
+
+    if (spec.dirtType) {
+      hasLeftModule = true;
+      const mod = document.createElement('div');
+      mod.className = 'matrix-module';
+      mod.innerHTML = '<div class="module-caption">Circuit</div><div class="dirt-matrix"></div>';
+      const grid = mod.querySelector('.dirt-matrix');
+      for (const dt of meta.dirt_types) {
+        const b = document.createElement('button');
+        b.className = 'matrix-btn';
+        b.dataset.dirt = dt;
+        b.textContent = dt;
+        b.style.setProperty('--active-pigment', color);
+        if (ctx.params.dirt_type === dt) b.classList.add('active');
+        b.addEventListener('click', () => {
+          const cur = getActiveInspectorContext();
+          const next = Object.assign({}, cur.params, { dirt_type: dt });
+          commitParamChange(cur, next, true);
+          syncInspectorValues(getActiveInspectorContext());
+        });
+        grid.appendChild(b);
+      }
+      elInspRack.appendChild(mod);
+    }
+
+    if (spec.harmonyControls) {
+      hasLeftModule = true;
+      const col = document.createElement('div');
+      col.className = 'stutter-col';
+      const scaleMod = document.createElement('div');
+      scaleMod.className = 'matrix-module';
+      scaleMod.innerHTML = '<div class="module-caption">Scale</div><div class="harmony-matrix"></div>';
+      const sGrid = scaleMod.querySelector('.harmony-matrix');
+      for (const sc of [
+        { val: 'Major', lbl: 'Major' },
+        { val: 'Minor', lbl: 'Minor' },
+        { val: 'Power', lbl: 'Fifths' },
+        { val: 'Octave', lbl: 'Octaves' },
+        { val: 'Choir', lbl: 'Choir' },
+      ]) {
+        const b = document.createElement('button');
+        b.className = 'matrix-btn';
+        b.dataset.hscale = sc.val;
+        b.textContent = sc.lbl;
+        b.style.setProperty('--active-pigment', color);
+        b.addEventListener('click', () => {
+          const cur = getActiveInspectorContext();
+          commitParamChange(cur, Object.assign({}, cur.params, { harmony_scale: sc.val }), true);
+          syncInspectorValues(getActiveInspectorContext());
+        });
+        sGrid.appendChild(b);
+      }
+      const voiceMod = document.createElement('div');
+      voiceMod.className = 'matrix-module';
+      voiceMod.innerHTML = '<div class="module-caption">Voices</div><div class="voice-matrix"></div>';
+      const vGrid = voiceMod.querySelector('.voice-matrix');
+      for (const vc of [2, 3, 4]) {
+        const b = document.createElement('button');
+        b.className = 'matrix-btn';
+        b.dataset.hvoice = String(vc);
+        b.textContent = vc + 'v';
+        b.style.setProperty('--active-pigment', color);
+        b.addEventListener('click', () => {
+          const cur = getActiveInspectorContext();
+          commitParamChange(cur, Object.assign({}, cur.params, { voices: vc }), true);
+          syncInspectorValues(getActiveInspectorContext());
+        });
+        vGrid.appendChild(b);
+      }
+      col.appendChild(scaleMod);
+      col.appendChild(voiceMod);
+      elInspRack.appendChild(col);
+    }
+
+    if (spec.tapeCurve) {
+      hasLeftModule = true;
+      const isStart = spec.tapeCurve === 'start';
+      const mod = document.createElement('div');
+      mod.className = 'curve-module';
+      mod.innerHTML =
+        '<div class="curve-top">' +
+          '<span class="module-caption">' + (isStart ? 'Spin-Up Curve' : 'Brake Curve') + '</span>' +
+          '<span class="curve-readout" id="curveReadout">HOLD 18%  BEND +0.25</span>' +
+        '</div>' +
+        '<svg id="tapeCurveSvg" viewBox="0 0 244 118"></svg>';
+      elInspRack.appendChild(mod);
+      initTapeCurveEditor(mod.querySelector('#tapeCurveSvg'), color, isStart);
+    }
+
+    if (hasLeftModule) appendSeparator();
+
+    for (const kSpec of spec.knobs) {
+      const cell = createKnobElement(kSpec, ctx.params[kSpec.key], color, ctx.meta.default_params[kSpec.key]);
+      elInspRack.appendChild(cell);
+    }
+
+    if (ctx.isRegion) {
+      appendSeparator();
+      const envSpecs = [
+        { key: 'gain_db', label: 'Gain', min: -24, max: 12, step: 0.5, def: 0, fmt: dbFmt },
+        { key: 'fade_in_frac', label: 'Fade In', min: 0, max: 0.5, step: 0.01, def: 0, fmt: v => Math.round(v * 200) + '%' },
+        { key: 'fade_out_frac', label: 'Fade Out', min: 0, max: 0.5, step: 0.01, def: 0, fmt: v => Math.round(v * 200) + '%' },
+      ];
+      for (const eSpec of envSpecs) {
+        const curVal = ctx.region[eSpec.key] != null ? ctx.region[eSpec.key] : eSpec.def;
+        elInspRack.appendChild(createEnvelopeKnobElement(eSpec, curVal, '#C9C6BE'));
+      }
+    }
+
+    syncInspectorValues(ctx);
+  }
+
+  function createEnvelopeKnobElement(eSpec, value, color) {
+    const unit = document.createElement('div');
+    unit.className = 'knob-unit';
+    unit.dataset.envKey = eSpec.key;
+    const lbl = document.createElement('div');
+    lbl.className = 'knob-label';
+    lbl.textContent = eSpec.label;
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 64 64');
+    svg.setAttribute('class', 'knob-svg');
+    const track = document.createElementNS(svgNS, 'path');
+    track.setAttribute('d', describeArc(32, 32, 23, -135, 135));
+    track.setAttribute('fill', 'none'); track.setAttribute('stroke', '#2B2B27'); track.setAttribute('stroke-width', '2.4'); track.setAttribute('stroke-linecap', 'butt');
+    const arc = document.createElementNS(svgNS, 'path');
+    arc.setAttribute('fill', 'none'); arc.setAttribute('stroke', color); arc.setAttribute('stroke-width', '2.4'); arc.setAttribute('stroke-linecap', 'butt'); arc.dataset.role = 'arc';
+    const cap = document.createElementNS(svgNS, 'circle');
+    cap.setAttribute('cx', '32'); cap.setAttribute('cy', '32'); cap.setAttribute('r', '18.5'); cap.setAttribute('fill', '#191918'); cap.setAttribute('stroke', '#33332F'); cap.setAttribute('stroke-width', '1');
+    const ptr = document.createElementNS(svgNS, 'line');
+    ptr.setAttribute('stroke', '#E8E6E1'); ptr.setAttribute('stroke-width', '1.8'); ptr.setAttribute('stroke-linecap', 'butt'); ptr.dataset.role = 'ptr';
+    svg.appendChild(track); svg.appendChild(arc); svg.appendChild(cap); svg.appendChild(ptr);
+    const valBox = document.createElement('div');
+    valBox.className = 'knob-readout'; valBox.dataset.role = 'val';
+    unit.appendChild(lbl); unit.appendChild(svg); unit.appendChild(valBox);
+    updateKnobVisual(unit, eSpec, value);
+
+    let startY = 0, startVal = 0, sentUndo = false, lastSend = 0;
+    function pushEnv(reg, doUndo) {
+      sendCmd({ cmd: 'update_region_envelope', id: reg.id, gain_db: reg.gain_db || 0, fade_in_frac: reg.fade_in_frac || 0, fade_out_frac: reg.fade_out_frac || 0, push_undo: doUndo });
+    }
+    svg.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const cur = getActiveInspectorContext();
+      if (!cur || !cur.isRegion) return;
+      e.preventDefault(); svg.setPointerCapture(e.pointerId);
+      startY = e.clientY; startVal = cur.region[eSpec.key] != null ? cur.region[eSpec.key] : eSpec.def;
+      sentUndo = false; activeParamDrag = true;
+    });
+    svg.addEventListener('pointermove', (e) => {
+      if (!activeParamDrag || !svg.hasPointerCapture(e.pointerId)) return;
+      const cur = getActiveInspectorContext();
+      if (!cur || !cur.isRegion) return;
+      const dy = startY - e.clientY;
+      const sens = e.shiftKey ? 700 : 145;
+      let v = startVal + (dy / sens) * (eSpec.max - eSpec.min);
+      if (eSpec.step) v = Math.round(v / eSpec.step) * eSpec.step;
+      v = Math.max(eSpec.min, Math.min(eSpec.max, v));
+      cur.region[eSpec.key] = v;
+      updateKnobVisual(unit, eSpec, v);
+      const now = performance.now();
+      if (!sentUndo || now - lastSend > 28) { pushEnv(cur.region, !sentUndo); sentUndo = true; lastSend = now; }
+    });
+    const endDrag = (e) => {
+      if (!activeParamDrag) return;
+      activeParamDrag = false;
+      if (svg.hasPointerCapture(e.pointerId)) svg.releasePointerCapture(e.pointerId);
+      const cur = getActiveInspectorContext();
+      if (cur && cur.isRegion) pushEnv(cur.region, !sentUndo);
+    };
+    svg.addEventListener('pointerup', endDrag);
+    svg.addEventListener('pointercancel', endDrag);
+    svg.addEventListener('dblclick', () => {
+      const cur = getActiveInspectorContext();
+      if (!cur || !cur.isRegion) return;
+      cur.region[eSpec.key] = eSpec.def;
+      updateKnobVisual(unit, eSpec, eSpec.def);
+      pushEnv(cur.region, true);
+    });
+    return unit;
+  }
+
+  function polarToCartesian(cx, cy, r, angleDeg) {
+    const rad = (angleDeg - 90) * Math.PI / 180;
+    return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+  }
+
+  function describeArc(cx, cy, r, startDeg, endDeg) {
+    const start = polarToCartesian(cx, cy, r, startDeg);
+    const end = polarToCartesian(cx, cy, r, endDeg);
+    const largeArc = Math.abs(endDeg - startDeg) > 180 ? 1 : 0;
+    return 'M ' + start.x.toFixed(2) + ' ' + start.y.toFixed(2) +
+           ' A ' + r + ' ' + r + ' 0 ' + largeArc + ' 1 ' +
+           end.x.toFixed(2) + ' ' + end.y.toFixed(2);
+  }
+
+  function createKnobElement(kSpec, value, color, defaultVal) {
+    const unit = document.createElement('div');
+    unit.className = 'knob-unit';
+    unit.dataset.knobKey = kSpec.key;
+
+    const lbl = document.createElement('div');
+    lbl.className = 'knob-label';
+    lbl.textContent = kSpec.label;
+
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 64 64');
+    svg.classList.add('knob-svg');
+
+    // 11 calibrated hardware tick marks around the 270 deg sweep
+    for (let t = 0; t <= 10; t++) {
+      const deg = -135 + t * 27;
+      const isMajor = (t === 0 || t === 5 || t === 10);
+      const pOut = polarToCartesian(32, 32, 30, deg);
+      const pIn = polarToCartesian(32, 32, isMajor ? 26.5 : 27.6, deg);
+      const tick = document.createElementNS(svgNS, 'line');
+      tick.setAttribute('x1', pIn.x.toFixed(2));
+      tick.setAttribute('y1', pIn.y.toFixed(2));
+      tick.setAttribute('x2', pOut.x.toFixed(2));
+      tick.setAttribute('y2', pOut.y.toFixed(2));
+      tick.setAttribute('stroke', isMajor ? '#4A4943' : '#2C2B28');
+      tick.setAttribute('stroke-width', isMajor ? '1.3' : '1');
+      svg.appendChild(tick);
+    }
+
+    const bgArc = document.createElementNS(svgNS, 'path');
+    bgArc.setAttribute('d', describeArc(32, 32, 23, -135, 135));
+    bgArc.setAttribute('fill', 'none');
+    bgArc.setAttribute('stroke', '#252522');
+    bgArc.setAttribute('stroke-width', '2.6');
+
+    const valArc = document.createElementNS(svgNS, 'path');
+    valArc.setAttribute('fill', 'none');
+    valArc.setAttribute('stroke', color);
+    valArc.setAttribute('stroke-width', '2.6');
+    valArc.dataset.role = 'arc';
+
+    const outerCap = document.createElementNS(svgNS, 'circle');
+    outerCap.setAttribute('cx', '32');
+    outerCap.setAttribute('cy', '32');
+    outerCap.setAttribute('r', '17.5');
+    outerCap.setAttribute('fill', '#1D1D1B');
+    outerCap.setAttribute('stroke', '#363631');
+    outerCap.setAttribute('stroke-width', '1');
+
+    const innerCap = document.createElementNS(svgNS, 'circle');
+    innerCap.setAttribute('cx', '32');
+    innerCap.setAttribute('cy', '32');
+    innerCap.setAttribute('r', '13.5');
+    innerCap.setAttribute('fill', '#161615');
+    innerCap.setAttribute('stroke', '#262623');
+    innerCap.setAttribute('stroke-width', '1');
+
+    const pointer = document.createElementNS(svgNS, 'line');
+    pointer.setAttribute('stroke', '#E8E6E1');
+    pointer.setAttribute('stroke-width', '2');
+    pointer.setAttribute('stroke-linecap', 'butt');
+    pointer.dataset.role = 'ptr';
+
+    svg.appendChild(bgArc);
+    svg.appendChild(valArc);
+    svg.appendChild(outerCap);
+    svg.appendChild(innerCap);
+    svg.appendChild(pointer);
+
+    const valBox = document.createElement('div');
+    valBox.className = 'knob-readout';
+    valBox.dataset.role = 'val';
+
+    unit.appendChild(lbl);
+    unit.appendChild(svg);
+    unit.appendChild(valBox);
+
+    updateKnobVisual(unit, kSpec, value);
+
+    let startY = 0;
+    let startVal = 0;
+    let sentFirstUndo = false;
+    let lastSendTime = 0;
+
+    svg.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      svg.setPointerCapture(e.pointerId);
+      const cur = getActiveInspectorContext();
+      startY = e.clientY;
+      startVal = cur.params[kSpec.key];
+      sentFirstUndo = false;
+      activeParamDrag = true;
+    });
+
+    svg.addEventListener('pointermove', (e) => {
+      if (!activeParamDrag || !svg.hasPointerCapture(e.pointerId)) return;
+      const dy = startY - e.clientY;
+      const sens = e.shiftKey ? 700 : 145;
+      const range = kSpec.max - kSpec.min;
+      let v = startVal + (dy / sens) * range;
+      if (kSpec.step) v = Math.round(v / kSpec.step) * kSpec.step;
+      v = Math.max(kSpec.min, Math.min(kSpec.max, v));
+
+      const cur = getActiveInspectorContext();
+      const next = Object.assign({}, cur.params);
+      next[kSpec.key] = v;
+      if (cur.isRegion) cur.region.params = next;
+      else appState.brush_defaults[cur.effect] = next;
+
+      updateKnobVisual(unit, kSpec, v);
+      if (cur.effect === 'TapeStop') drawTapeCurve(next, color, false);
+      else if (cur.effect === 'TapeStart') drawTapeCurve(next, color, true);
+
+      const now = performance.now();
+      if (!sentFirstUndo || now - lastSendTime > 28) {
+        commitParamChange(cur, next, !sentFirstUndo);
+        sentFirstUndo = true;
+        lastSendTime = now;
+      }
+    });
+
+    const endDrag = (e) => {
+      if (!activeParamDrag) return;
+      activeParamDrag = false;
+      if (svg.hasPointerCapture(e.pointerId)) svg.releasePointerCapture(e.pointerId);
+      const cur = getActiveInspectorContext();
+      commitParamChange(cur, cur.params, !sentFirstUndo);
+    };
+    svg.addEventListener('pointerup', endDrag);
+    svg.addEventListener('pointercancel', endDrag);
+
+    svg.addEventListener('dblclick', () => {
+      const cur = getActiveInspectorContext();
+      const next = Object.assign({}, cur.params);
+      next[kSpec.key] = defaultVal;
+      commitParamChange(cur, next, true);
+      syncInspectorValues(getActiveInspectorContext());
+    });
+
+    return unit;
+  }
+
+  function updateKnobVisual(unit, kSpec, value) {
+    const norm = Math.max(0, Math.min(1, (value - kSpec.min) / (kSpec.max - kSpec.min)));
+    const angle = -135 + norm * 270;
+    const arcEl = unit.querySelector('[data-role="arc"]');
+    if (norm < 0.005) {
+      arcEl.setAttribute('d', '');
+    } else {
+      arcEl.setAttribute('d', describeArc(32, 32, 23, -135, angle));
+    }
+    const p1 = polarToCartesian(32, 32, 6, angle);
+    const p2 = polarToCartesian(32, 32, 16.5, angle);
+    const ptr = unit.querySelector('[data-role="ptr"]');
+    ptr.setAttribute('x1', p1.x.toFixed(2));
+    ptr.setAttribute('y1', p1.y.toFixed(2));
+    ptr.setAttribute('x2', p2.x.toFixed(2));
+    ptr.setAttribute('y2', p2.y.toFixed(2));
+    unit.querySelector('[data-role="val"]').textContent = kSpec.fmt(value);
+  }
+
+  function syncInspectorValues(ctx) {
+    const spec = EFFECT_SPECS[ctx.effect];
+    if (!spec) return;
+    const color = ctx.meta.color;
+
+    if (spec.stutterControls) {
+      const isLead = ctx.params.stutter_lead_in !== false;
+      for (const b of elInspRack.querySelectorAll('[data-stutter-mode]')) {
+        b.classList.toggle('active', (b.dataset.stutterMode === 'lead') === isLead);
+      }
+      const repEl = elInspRack.querySelector('[data-role="rep-val"]');
+      if (repEl) repEl.textContent = String(ctx.params.repeats || 2) + 'x';
+    }
+    if (spec.rate) {
+      for (const b of elInspRack.querySelectorAll('[data-rate]')) {
+        b.classList.toggle('active', b.dataset.rate === ctx.params.rate);
+      }
+    }
+    if (spec.dirtType) {
+      for (const b of elInspRack.querySelectorAll('[data-dirt]')) {
+        b.classList.toggle('active', b.dataset.dirt === ctx.params.dirt_type);
+      }
+    }
+    if (spec.harmonyControls) {
+      const hs = ctx.params.harmony_scale || 'Minor';
+      for (const b of elInspRack.querySelectorAll('[data-hscale]')) b.classList.toggle('active', b.dataset.hscale === hs);
+      const hv = String(ctx.params.voices || 3);
+      for (const b of elInspRack.querySelectorAll('[data-hvoice]')) b.classList.toggle('active', b.dataset.hvoice === hv);
+    }
+    for (const kSpec of spec.knobs) {
+      const unit = elInspRack.querySelector('[data-knob-key="' + kSpec.key + '"]');
+      if (unit) updateKnobVisual(unit, kSpec, ctx.params[kSpec.key]);
+    }
+    if (ctx.isRegion) {
+      for (const es of [
+        { key: 'gain_db', min: -24, max: 12, def: 0, fmt: dbFmt },
+        { key: 'fade_in_frac', min: 0, max: 0.5, def: 0, fmt: v => Math.round(v * 200) + '%' },
+        { key: 'fade_out_frac', min: 0, max: 0.5, def: 0, fmt: v => Math.round(v * 200) + '%' },
+      ]) {
+        const unit = elInspRack.querySelector('[data-env-key="' + es.key + '"]');
+        if (unit) updateKnobVisual(unit, es, ctx.region[es.key] != null ? ctx.region[es.key] : es.def);
+      }
+    }
+    if (spec.tapeCurve) {
+      drawTapeCurve(ctx.params, color, spec.tapeCurve === 'start');
+    }
+  }
+
+  const CURVE_PAD_L = 14, CURVE_PAD_R = 14, CURVE_PAD_T = 13, CURVE_PAD_B = 13;
+  const CURVE_W = 244 - CURVE_PAD_L - CURVE_PAD_R;
+  const CURVE_H = 118 - CURVE_PAD_T - CURVE_PAD_B;
+
+  function drawTapeCurve(params, color, isStart) {
+    const svg = document.getElementById('tapeCurveSvg');
+    if (!svg) return;
+    const hold = Math.max(0, Math.min(0.85, params.start_hold));
+    const bend = Math.max(-1, Math.min(1, params.bend));
+    const exp = Math.pow(2, bend * 2);
+    const readout = document.getElementById('curveReadout');
+    if (readout) readout.textContent = 'HOLD ' + Math.round(hold * 100) + '%  ·  BEND ' + (bend >= 0 ? '+' : '') + bend.toFixed(2);
+    const toX = t => CURVE_PAD_L + t * CURVE_W;
+    const toY = s => CURVE_PAD_T + (1 - s) * CURVE_H;
+    let d = '', holdX = 0, midX = 0, midY = 0;
+    const holdY = toY(1), steps = 42;
+    if (isStart) {
+      const rampEnd = Math.max(0.15, 1 - hold);
+      d = 'M ' + toX(0).toFixed(1) + ' ' + toY(0).toFixed(1);
+      for (let i = 1; i <= steps; i++) {
+        const u = i / steps;
+        d += ' L ' + toX(u * rampEnd).toFixed(1) + ' ' + toY(Math.max(0, Math.min(1, Math.pow(u, exp)))).toFixed(1);
+      }
+      d += ' L ' + toX(1).toFixed(1) + ' ' + toY(1).toFixed(1);
+      holdX = toX(rampEnd);
+      midX = toX(0.5 * rampEnd);
+      midY = toY(Math.max(0, Math.min(1, Math.pow(0.5, exp))));
+    } else {
+      d = 'M ' + toX(0).toFixed(1) + ' ' + toY(1).toFixed(1) + ' L ' + toX(hold).toFixed(1) + ' ' + toY(1).toFixed(1);
+      for (let i = 1; i <= steps; i++) {
+        const u = i / steps;
+        d += ' L ' + toX(hold + u * (1 - hold)).toFixed(1) + ' ' + toY(Math.max(0, Math.min(1, 1 - Math.pow(u, exp)))).toFixed(1);
+      }
+      holdX = toX(hold);
+      midX = toX(hold + 0.5 * (1 - hold));
+      midY = toY(Math.max(0, Math.min(1, 1 - Math.pow(0.5, exp))));
+    }
+    const fillD = d + ' L ' + toX(1).toFixed(1) + ' ' + toY(0).toFixed(1) + ' L ' + toX(0).toFixed(1) + ' ' + toY(0).toFixed(1) + ' Z';
+
+    svg.innerHTML =
+      '<line x1="' + CURVE_PAD_L + '" y1="' + toY(0.5) + '" x2="' + (CURVE_PAD_L + CURVE_W) + '" y2="' + toY(0.5) + '" stroke="#1F1F1D" stroke-width="1"/>' +
+      '<line x1="' + toX(0.25) + '" y1="' + CURVE_PAD_T + '" x2="' + toX(0.25) + '" y2="' + (CURVE_PAD_T + CURVE_H) + '" stroke="#1B1B19" stroke-width="1"/>' +
+      '<line x1="' + toX(0.5) + '" y1="' + CURVE_PAD_T + '" x2="' + toX(0.5) + '" y2="' + (CURVE_PAD_T + CURVE_H) + '" stroke="#1F1F1D" stroke-width="1"/>' +
+      '<line x1="' + toX(0.75) + '" y1="' + CURVE_PAD_T + '" x2="' + toX(0.75) + '" y2="' + (CURVE_PAD_T + CURVE_H) + '" stroke="#1B1B19" stroke-width="1"/>' +
+      '<line x1="' + holdX.toFixed(1) + '" y1="' + CURVE_PAD_T + '" x2="' + holdX.toFixed(1) + '" y2="' + (CURVE_PAD_T + CURVE_H) + '" stroke="#3E3E39" stroke-dasharray="3 3" stroke-width="1"/>' +
+      '<path d="' + fillD + '" fill="' + color + '" fill-opacity="0.14"/>' +
+      '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="1.8"/>' +
+      '<rect x="' + (holdX - 4.5).toFixed(1) + '" y="' + (holdY - 4.5).toFixed(1) + '" width="9" height="9" fill="#161615" stroke="#E8E6E1" stroke-width="1.5" data-handle="hold" style="cursor:ew-resize"/>' +
+      '<circle cx="' + midX.toFixed(1) + '" cy="' + midY.toFixed(1) + '" r="4.5" fill="#161615" stroke="' + color + '" stroke-width="1.8" data-handle="bend" style="cursor:ns-resize"/>';
+  }
+
+  function initTapeCurveEditor(svg, color, isStart) {
+    let mode = null;
+    let sentUndo = false;
+    let lastSend = 0;
+
+    function updateFromPointer(e) {
+      const rect = svg.getBoundingClientRect();
+      const x = (e.clientX - rect.left) * (244 / rect.width);
+      const y = (e.clientY - rect.top) * (118 / rect.height);
+      const cur = getActiveInspectorContext();
+      const next = Object.assign({}, cur.params);
+
+      if (mode === 'hold') {
+        const normX = (x - CURVE_PAD_L) / CURVE_W;
+        next.start_hold = isStart ? Math.max(0, Math.min(0.85, 1 - normX)) : Math.max(0, Math.min(0.85, normX));
+      } else {
+        const targetSpeed = Math.max(0.06, Math.min(0.94, 1 - (y - CURVE_PAD_T) / CURVE_H));
+        const exp = isStart ? (Math.log(targetSpeed) / Math.log(0.5)) : (Math.log(1 - targetSpeed) / Math.log(0.5));
+        const bend = Math.log2(Math.max(0.25, Math.min(4.0, exp))) * 0.5;
+        next.bend = Math.max(-1, Math.min(1, bend));
+      }
+
+      if (cur.isRegion) cur.region.params = next;
+      else appState.brush_defaults[cur.effect] = next;
+
+      syncInspectorValues(getActiveInspectorContext());
+
+      const now = performance.now();
+      if (!sentUndo || now - lastSend > 28) {
+        commitParamChange(cur, next, !sentUndo);
+        sentUndo = true;
+        lastSend = now;
+      }
+    }
+
+    svg.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const rect = svg.getBoundingClientRect();
+      const x = (e.clientX - rect.left) * (244 / rect.width);
+      const y = (e.clientY - rect.top) * (118 / rect.height);
+      const cur = getActiveInspectorContext();
+      const holdX = CURVE_PAD_L + (isStart ? (1 - cur.params.start_hold) : cur.params.start_hold) * CURVE_W;
+      const holdY = CURVE_PAD_T;
+      const distHold = Math.hypot(x - holdX, y - holdY);
+      mode = (e.target.dataset && e.target.dataset.handle) ? e.target.dataset.handle : (distHold < 18 ? 'hold' : 'bend');
+      svg.setPointerCapture(e.pointerId);
+      activeParamDrag = true;
+      sentUndo = false;
+      updateFromPointer(e);
+    });
+
+    svg.addEventListener('pointermove', (e) => {
+      if (!mode || !svg.hasPointerCapture(e.pointerId)) return;
+      updateFromPointer(e);
+    });
+
+    const endCurveDrag = (e) => {
+      if (!mode) return;
+      mode = null;
+      activeParamDrag = false;
+      if (svg.hasPointerCapture(e.pointerId)) svg.releasePointerCapture(e.pointerId);
+      const cur = getActiveInspectorContext();
+      commitParamChange(cur, cur.params, !sentUndo);
+    };
+    svg.addEventListener('pointerup', endCurveDrag);
+    svg.addEventListener('pointercancel', endCurveDrag);
+  }
+
+  function getDuration() {
+    return (appState && appState.duration_sec > 0) ? appState.duration_sec : 4.0;
+  }
+
+  function getSourceDuration() {
+    return (appState && appState.source_duration_sec > 0) ? appState.source_duration_sec : getDuration();
+  }
+
+  function timeToX(sec, width) {
+    const dur = getDuration();
+    const span = Math.max(0.001, viewEnd - viewStart);
+    return ((sec / dur - viewStart) / span) * width;
+  }
+
+  function xToTime(x, width) {
+    const dur = getDuration();
+    const span = Math.max(0.001, viewEnd - viewStart);
+    return (viewStart + (x / Math.max(1, width)) * span) * dur;
+  }
+
+  function snapTime(sec) {
+    if (!appState || !appState.snap) return sec;
+    const bpm = appState.bpm || 120;
+    const sixteenth = (60 / bpm) * 0.25;
+    return Math.round(sec / sixteenth) * sixteenth;
+  }
+
+  function zoomViewport(factor, anchorFrac) {
+    const curSpan = viewEnd - viewStart;
+    const minSpan = Math.max(0.0005, Math.min(0.02, 0.25 / Math.max(1, getDuration())));
+    const nextSpan = Math.max(minSpan, Math.min(1.0, curSpan * factor));
+    const anchor = viewStart + anchorFrac * curSpan;
+    let ns = anchor - anchorFrac * nextSpan;
+    let ne = ns + nextSpan;
+    if (ns < 0) { ne -= ns; ns = 0; }
+    if (ne > 1) { ns -= (ne - 1); ne = 1; }
+    viewStart = Math.max(0, ns);
+    viewEnd = Math.min(1, ne);
+    updateTopBar();
+  }
+
+  function panViewport(deltaFrac) {
+    const span = viewEnd - viewStart;
+    let ns = viewStart + deltaFrac;
+    if (ns < 0) ns = 0;
+    if (ns + span > 1) ns = 1 - span;
+    viewStart = Math.max(0, ns);
+    viewEnd = Math.min(1, ns + span);
+  }
+
+  function resizeCanvasToParent(canvas, parent) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.floor(parent.clientWidth));
+    const h = Math.max(1, Math.floor(parent.clientHeight));
+    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+    }
+    return { w: w, h: h, dpr: dpr };
+  }
+
+  function getLaneMetrics(canvasH) {
+    const bodyH = Math.max(60, canvasH - RULER_H);
+    const lanes = Math.max(1, appState ? appState.lane_count : 1);
+    const availH = bodyH - LANE_TOP_PAD * 2;
+    const laneH = Math.min(76, Math.max(32, Math.floor((availH - (lanes - 1) * LANE_GAP) / lanes)));
+    return { bodyH: bodyH, lanes: lanes, laneH: laneH };
+  }
+
+  function regionRect(region, w, h) {
+    const m = getLaneMetrics(h);
+    const x1 = timeToX(region.start_sec, w);
+    const x2 = timeToX(region.end_sec, w);
+    const y = RULER_H + LANE_TOP_PAD + region.lane * (m.laneH + LANE_GAP);
+    return { x1: x1, x2: x2, y: y, h: m.laneH, w: Math.max(4, x2 - x1) };
+  }
+
+  function hitTestRegion(mx, my, w, h) {
+    if (!appState || !appState.regions || my < RULER_H) return null;
+    for (let i = appState.regions.length - 1; i >= 0; i--) {
+      const r = appState.regions[i];
+      const box = regionRect(r, w, h);
+      if (my >= box.y && my <= box.y + box.h && mx >= box.x1 - 5 && mx <= box.x2 + 5) {
+        if (box.w >= 28 && box.h >= 30 && !r.bypassed) {
+          const headerH = Math.min(20, box.h * 0.44);
+          const envTop = box.y + headerH + 3, envBot = box.y + box.h - 3;
+          const envH = Math.max(6, envBot - envTop);
+          const gdb = Math.max(-24, Math.min(12, r.gain_db || 0));
+          const yGain = envBot - ((gdb + 24) / 36) * envH;
+          const xFi = box.x1 + Math.max(0, Math.min(0.5, r.fade_in_frac || 0)) * box.w;
+          const xFo = box.x2 - Math.max(0, Math.min(0.5, r.fade_out_frac || 0)) * box.w;
+          if (Math.hypot(mx - xFi, my - yGain) <= 8) return { region: r, edge: 'fade-in', box: box };
+          if (Math.hypot(mx - xFo, my - yGain) <= 8) return { region: r, edge: 'fade-out', box: box };
+        }
+        const edgeThreshold = Math.min(8, box.w * 0.25);
+        if (Math.abs(mx - box.x1) <= edgeThreshold) return { region: r, edge: 'l' };
+        if (Math.abs(mx - box.x2) <= edgeThreshold) return { region: r, edge: 'r' };
+        return { region: r, edge: 'body' };
+      }
+    }
+    return null;
+  }
+
+  function regionSummaryText(r) {
+    const eff = effectByKind[r.effect];
+    const name = eff ? eff.name : r.effect;
+    if (r.bypassed) return name + ' · OFF';
+    if (!r.params) return name;
+    switch (r.effect) {
+      case 'Stutter':
+        return (r.params.stutter_lead_in !== false
+          ? ('S-s-so · ' + (r.params.repeats || 2) + 'x ' + r.params.rate)
+          : (name + ' · ' + r.params.rate));
+      case 'Throw':
+      case 'Chop':
+        return name + ' · ' + r.params.rate;
+      case 'Deep':
+      case 'High':
+        return name + ' · ' + semiFmt(r.params.pitch_semitones);
+      case 'Dirt':
+        return name + ' · ' + r.params.dirt_type;
+      case 'TapeStop':
+        return name + ' · ' + Math.round(r.params.start_hold * 100) + '%';
+      case 'BackVerb':
+        return name + ' · ' + (0.45 + (r.params.reverb != null ? r.params.reverb : 0.55) * 2.40).toFixed(1) + 's';
+      case 'Underwater':
+        return name + ' · ' + Math.round(240 * Math.pow(7.5, r.params.tone != null ? r.params.tone : 0.35)) + 'Hz';
+      case 'Halftime':
+      case 'Glitch':
+        return name + ' · ' + r.params.rate;
+      case 'TapeStart':
+        return name + ' · ' + Math.round(r.params.start_hold * 100) + '%';
+      case 'Harmonies':
+        return name + ' · ' + (r.params.voices || 3) + 'v ' + (r.params.harmony_scale || 'Minor');
+      default:
+        return name + ' · ' + Math.round(r.params.mix * 100) + '%';
+    }
+  }
+
+  function renderFrame(nowMs) {
+    if (document.hidden || elTimelineStage.clientWidth < 4 || elTimelineStage.clientHeight < 4) {
+      lastStatePollMs = nowMs;
+      requestAnimationFrame(renderFrame);
+      return;
+    }
+
+    if (appState && (appState.playing || appState.auditioning) && appState.duration_sec > 0) {
+      const dt = (nowMs - lastStatePollMs) * 0.001;
+      lastStatePollMs = nowMs;
+      playheadSec += dt;
+      if (playheadSec > appState.duration_sec) {
+        playheadSec = playheadSec % appState.duration_sec;
+      }
+    } else {
+      lastStatePollMs = nowMs;
+    }
+
+    drawTimeline();
+    drawMinimap();
+    requestAnimationFrame(renderFrame);
+  }
+
+  function drawMinimap() {
+    const dim = resizeCanvasToParent(elMinimapCanvas, elMinimapWrap);
+    const w = dim.w, h = dim.h, dpr = dim.dpr;
+    const ctx = elMinimapCanvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.fillStyle = '#0E0E0D';
+    ctx.fillRect(0, 0, w, h);
+
+    if (!appState || !appState.has_audio) return;
+
+    const dur = getDuration();
+    const midY = h * 0.5;
+
+    if (peaksData.peaks && peaksData.peaks.length >= 2) {
+      const numBins = peaksData.peaks.length / 2;
+      ctx.fillStyle = '#33322E';
+      for (let x = 0; x < w; x++) {
+        const b0 = Math.floor((x / w) * numBins);
+        const b1 = Math.max(b0 + 1, Math.floor(((x + 1) / w) * numBins));
+        let lo = 0, hi = 0;
+        for (let b = b0; b < b1 && b < numBins; b++) {
+          const mn = peaksData.peaks[b * 2];
+          const mx = peaksData.peaks[b * 2 + 1];
+          if (mn < lo) lo = mn;
+          if (mx > hi) hi = mx;
+        }
+        const yTop = midY - hi * (h * 0.42);
+        const yBot = midY - lo * (h * 0.42);
+        ctx.fillRect(x, yTop, 1, Math.max(1, yBot - yTop));
+      }
+    }
+
+    for (const r of appState.regions) {
+      const eff = effectByKind[r.effect];
+      const rx1 = (r.start_sec / dur) * w;
+      const rx2 = (r.end_sec / dur) * w;
+      ctx.fillStyle = eff ? eff.color : '#8E8C85';
+      ctx.globalAlpha = r.bypassed ? 0.25 : 0.9;
+      ctx.fillRect(rx1, h - 4, Math.max(2, rx2 - rx1), 3);
+    }
+    ctx.globalAlpha = 1;
+
+    // Dim out-of-view regions cleanly
+    const vx1 = viewStart * w;
+    const vx2 = viewEnd * w;
+    ctx.fillStyle = 'rgba(14, 14, 13, 0.55)';
+    if (vx1 > 0) ctx.fillRect(0, 0, vx1, h);
+    if (vx2 < w) ctx.fillRect(vx2, 0, w - vx2, h);
+
+    ctx.strokeStyle = '#85827A';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(vx1 + 0.5, 0.5, Math.max(3, vx2 - vx1 - 1), h - 1);
+
+    const px = (playheadSec / dur) * w;
+    ctx.fillStyle = '#E8E6E1';
+    ctx.fillRect(Math.round(px), 0, 1, h);
+  }
+
+  function drawTimeline() {
+    const dim = resizeCanvasToParent(elTimelineCanvas, elTimelineStage);
+    const w = dim.w, h = dim.h, dpr = dim.dpr;
+    const ctx = elTimelineCanvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.fillStyle = '#0E0E0D';
+    ctx.fillRect(0, 0, w, h);
+
+    // Ruler surface
+    ctx.fillStyle = '#141413';
+    ctx.fillRect(0, 0, w, RULER_H);
+    ctx.fillStyle = '#2B2B28';
+    ctx.fillRect(0, RULER_H - 1, w, 1);
+
+    const dur = getDuration();
+    const bpm = (appState && appState.bpm) ? appState.bpm : 120;
+    const beatSec = 60 / bpm;
+    const sixteenthSec = beatSec * 0.25;
+    const visStartSec = viewStart * dur;
+    const visEndSec = viewEnd * dur;
+    const pxPerSec = w / Math.max(0.001, visEndSec - visStartSec);
+    const pxPerSixteenth = sixteenthSec * pxPerSec;
+    const pxPerBeat = beatSec * pxPerSec;
+
+    const pxPerBar = beatSec * 4 * pxPerSec;
+    let stepSec = beatSec;
+    let barLabelEvery = 1;
+    if (pxPerSixteenth >= 12) stepSec = sixteenthSec;
+    else if (pxPerBeat >= 22) stepSec = beatSec * 0.5;
+    else if (pxPerBar < 16) { stepSec = beatSec * 16; barLabelEvery = 4; }
+    else if (pxPerBar < 34) { stepSec = beatSec * 8; barLabelEvery = 2; }
+    else if (pxPerBeat < 14) stepSec = beatSec * 4;
+
+    const firstIdx = Math.floor(visStartSec / stepSec);
+    const lastIdx = Math.ceil(visEndSec / stepSec);
+
+    ctx.font = '10px "JetBrains Mono", Consolas, monospace';
+    ctx.textBaseline = 'middle';
+
+    for (let idx = firstIdx; idx <= lastIdx; idx++) {
+      if (idx < 0) continue;
+      const t = idx * stepSec;
+      const x = Math.round(timeToX(t, w)) + 0.5;
+      if (x < -2 || x > w + 2) continue;
+
+      const beatNum = t / beatSec;
+      const isBar = Math.abs(beatNum - Math.round(beatNum / 4) * 4) < 1e-3;
+      const isBeat = Math.abs(beatNum - Math.round(beatNum)) < 1e-3;
+
+      ctx.strokeStyle = isBar ? '#22221F' : (isBeat ? '#191917' : '#141413');
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, RULER_H);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+
+      if (isBar) {
+        const barIdx = Math.round(beatNum / 4);
+        const bar = barIdx + 1;
+        ctx.strokeStyle = '#3E3E39';
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, RULER_H);
+        ctx.stroke();
+        if (barIdx % barLabelEvery === 0) {
+          ctx.fillStyle = '#C9C6BE';
+          ctx.fillText(String(bar), x + 5, 9);
+          ctx.fillStyle = '#5C5A54';
+          const timeLbl = t >= 60 ? formatChrono(t) : (t.toFixed(1) + 's');
+          ctx.fillText(timeLbl, x + 5, 21);
+        }
+      } else if (isBeat && pxPerBeat >= 32) {
+        const bar = Math.floor(Math.round(beatNum) / 4) + 1;
+        const beatInBar = (Math.round(beatNum) % 4) + 1;
+        ctx.strokeStyle = '#2B2B28';
+        ctx.beginPath();
+        ctx.moveTo(x, RULER_H - 9);
+        ctx.lineTo(x, RULER_H);
+        ctx.stroke();
+        if (pxPerBeat >= 48) {
+          ctx.fillStyle = '#5C5A54';
+          ctx.fillText(bar + '.' + beatInBar, x + 4, 19);
+        }
+      }
+    }
+
+    const bodyTop = RULER_H;
+    const bodyH = h - RULER_H;
+    const waveMidY = bodyTop + bodyH * 0.5;
+    const waveAmpH = bodyH * 0.42;
+
+    // Subtle horizontal reference axis
+    ctx.strokeStyle = '#1C1C19';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, Math.round(waveMidY) + 0.5);
+    ctx.lineTo(w, Math.round(waveMidY) + 0.5);
+    ctx.stroke();
+
+    // Extended reverb/delay tail region shading
+    if (appState && appState.has_audio && appState.duration_sec > appState.source_duration_sec + 0.02) {
+      const srcEndX = timeToX(appState.source_duration_sec, w);
+      if (srcEndX > 0 && srcEndX < w) {
+        ctx.fillStyle = '#131312';
+        ctx.fillRect(srcEndX, bodyTop, w - srcEndX, bodyH);
+        ctx.strokeStyle = '#34342F';
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(Math.round(srcEndX) + 0.5, bodyTop);
+        ctx.lineTo(Math.round(srcEndX) + 0.5, h);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // Subtle background Reference Beat Track ghost waveform
+    if (appState && appState.has_beat && !appState.beat_muted && beatPeaksData.peaks && beatPeaksData.peaks.length >= 2) {
+      const bBins = beatPeaksData.peaks.length / 2;
+      const bDur = beatPeaksData.duration_sec > 0 ? beatPeaksData.duration_sec : dur;
+      const bGain = Math.min(1.2, appState.beat_gain != null ? appState.beat_gain : 0.7);
+      ctx.fillStyle = 'rgba(130, 145, 168, 0.14)';
+      for (let px = 0; px < w; px += 2) {
+        const t0 = xToTime(px, w), t1 = xToTime(px + 2, w);
+        if (t1 < 0 || t0 > bDur) continue;
+        const b0 = Math.max(0, Math.floor((t0 / bDur) * bBins));
+        const b1 = Math.min(bBins, Math.max(b0 + 1, Math.ceil((t1 / bDur) * bBins)));
+        let lo = 0, hi = 0;
+        for (let b = b0; b < b1; b++) {
+          const mn = beatPeaksData.peaks[b * 2], mx = beatPeaksData.peaks[b * 2 + 1];
+          if (mn < lo) lo = mn;
+          if (mx > hi) hi = mx;
+        }
+        const yTop = waveMidY - hi * waveAmpH * 0.78 * bGain;
+        const yBot = waveMidY - lo * waveAmpH * 0.78 * bGain;
+        ctx.fillRect(px, yTop, 1, Math.max(1, yBot - yTop));
+      }
+    }
+
+    // Dual-layer Matte Studio Waveform from /api/peaks
+    if (appState && appState.has_audio && peaksData.peaks && peaksData.peaks.length >= 2) {
+      const numBins = peaksData.peaks.length / 2;
+      const peaksDur = peaksData.duration_sec > 0 ? peaksData.duration_sec : dur;
+
+      // Peak envelope fill
+      ctx.fillStyle = '#2B2B28';
+      for (let px = 0; px < w; px++) {
+        const t0 = xToTime(px, w);
+        const t1 = xToTime(px + 1, w);
+        if (t1 < 0 || t0 > peaksDur) continue;
+        const b0 = Math.max(0, Math.floor((t0 / peaksDur) * numBins));
+        const b1 = Math.min(numBins, Math.max(b0 + 1, Math.ceil((t1 / peaksDur) * numBins)));
+        let lo = 0, hi = 0;
+        for (let b = b0; b < b1; b++) {
+          const mn = peaksData.peaks[b * 2];
+          const mx = peaksData.peaks[b * 2 + 1];
+          if (mn < lo) lo = mn;
+          if (mx > hi) hi = mx;
+        }
+        const yTop = waveMidY - hi * waveAmpH;
+        const yBot = waveMidY - lo * waveAmpH;
+        ctx.fillRect(px, yTop, 1, Math.max(1, yBot - yTop));
+      }
+
+      // Inner dense core
+      ctx.fillStyle = '#403F3A';
+      for (let px = 0; px < w; px++) {
+        const t0 = xToTime(px, w);
+        const t1 = xToTime(px + 1, w);
+        if (t1 < 0 || t0 > peaksDur) continue;
+        const b0 = Math.max(0, Math.floor((t0 / peaksDur) * numBins));
+        const b1 = Math.min(numBins, Math.max(b0 + 1, Math.ceil((t1 / peaksDur) * numBins)));
+        let lo = 0, hi = 0;
+        for (let b = b0; b < b1; b++) {
+          const mn = peaksData.peaks[b * 2];
+          const mx = peaksData.peaks[b * 2 + 1];
+          if (mn < lo) lo = mn;
+          if (mx > hi) hi = mx;
+        }
+        const yTop = waveMidY - hi * waveAmpH * 0.56;
+        const yBot = waveMidY - lo * waveAmpH * 0.56;
+        ctx.fillRect(px, yTop, 1, Math.max(1, yBot - yTop));
+      }
+
+      // Crisp upper crest hairline
+      ctx.strokeStyle = '#6E6C65';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      let started = false;
+      for (let px = 0; px < w; px += 2) {
+        const t = xToTime(px, w);
+        if (t < 0 || t > peaksDur) continue;
+        const b = Math.min(numBins - 1, Math.max(0, Math.floor((t / peaksDur) * numBins)));
+        const hi = peaksData.peaks[b * 2 + 1];
+        const yTop = waveMidY - hi * waveAmpH;
+        if (!started) { ctx.moveTo(px, yTop); started = true; }
+        else ctx.lineTo(px, yTop);
+      }
+      ctx.stroke();
+    }
+
+    // Painted Effect Regions
+    if (appState && appState.regions) {
+      for (const r of appState.regions) {
+        drawRegionBox(ctx, r, w, h, false);
+      }
+    }
+
+    // Live ghost preview while painting
+    if (dragOp && dragOp.type === 'paint') {
+      const s = Math.min(dragOp.startSec, dragOp.curSec);
+      const e = Math.max(dragOp.startSec, dragOp.curSec);
+      if (e - s >= 0.01) {
+        drawRegionBox(ctx, {
+          id: -1,
+          effect: appState.active_brush,
+          start_sec: s,
+          end_sec: e,
+          lane: 0,
+          bypassed: false,
+          params: appState.brush_defaults ? appState.brush_defaults[appState.active_brush] : null,
+        }, w, h, true);
+      }
+    }
+
+    // Playhead
+    if (appState && appState.has_audio) {
+      const px = timeToX(playheadSec, w);
+      if (px >= -2 && px <= w + 2) {
+        const rx = Math.round(px) + 0.5;
+        ctx.strokeStyle = '#E8E6E1';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(rx, 0);
+        ctx.lineTo(rx, h);
+        ctx.stroke();
+
+        ctx.fillStyle = '#E8E6E1';
+        ctx.beginPath();
+        ctx.moveTo(rx - 5, 0);
+        ctx.lineTo(rx + 5, 0);
+        ctx.lineTo(rx, 7);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+  }
+
+  function hexToRgba(hex, alpha) {
+    const clean = hex.replace('#', '');
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + alpha + ')';
+  }
+
+  function syncRateBeats(rate) {
+    switch (rate) {
+      case '1/1': return 4.0;
+      case '1/2': return 2.0;
+      case '1/4': return 1.0;
+      case '1/8D': return 0.75;
+      case '1/8': return 0.5;
+      case '1/8T': return 1.0 / 3.0;
+      case '1/16': return 0.25;
+      case '1/16T': return 1.0 / 6.0;
+      case '1/32': return 0.125;
+      default: return 0.5;
+    }
+  }
+
+  function drawRegionBox(ctx, r, w, h, isPreview) {
+    const eff = effectByKind[r.effect];
+    const color = eff ? eff.color : '#96938B';
+    const box = regionRect(r, w, h);
+
+    // Draw Lead-In ("S-s-so") pre-stutter ghost slices to the left of the painted syllable
+    if (r.effect === 'Stutter' && r.params && r.params.stutter_lead_in !== false && !r.bypassed) {
+      const bpm = (appState && appState.bpm) ? appState.bpm : 120;
+      const sliceSec = (60 / bpm) * syncRateBeats(r.params.rate || '1/8');
+      const reps = Math.max(1, Math.min(8, r.params.repeats || 2));
+      const fadeIn = Math.max(0, Math.min(1, r.params.fade_in != null ? r.params.fade_in : 0.45));
+      for (let k = reps; k >= 1; k--) {
+        const hs = r.start_sec - k * sliceSec;
+        const he = hs + sliceSec * 0.88;
+        if (he <= 0) continue;
+        const hx1 = timeToX(Math.max(0, hs), w);
+        const hx2 = timeToX(he, w);
+        if (hx2 < 0 || hx1 > w) continue;
+        const repIdx = reps - k;
+        const ramp = 1 - fadeIn + fadeIn * ((repIdx + 1) / (reps + 0.35));
+        const gh = Math.max(12, box.h * (0.45 + 0.55 * ramp));
+        const gy = box.y + (box.h - gh);
+        ctx.fillStyle = hexToRgba(color, 0.10 + 0.14 * ramp);
+        ctx.fillRect(hx1, gy, Math.max(2, hx2 - hx1), gh);
+        ctx.strokeStyle = hexToRgba(color, 0.55);
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 2]);
+        ctx.strokeRect(hx1 + 0.5, gy + 0.5, Math.max(2, hx2 - hx1 - 1), gh - 1);
+        ctx.setLineDash([]);
+      }
+    }
+
+    // Draw BackVerb reverse-reverb swell ramp leading INTO the painted syllable
+    if (r.effect === 'BackVerb' && r.params && !r.bypassed) {
+      const sz = Math.max(0, Math.min(1, r.params.reverb != null ? r.params.reverb : 0.55));
+      const swellSec = 0.45 + sz * 2.40;
+      const sx1 = timeToX(Math.max(0, r.start_sec - swellSec), w);
+      const sx2 = box.x1;
+      if (sx2 > 0 && sx1 < w && sx2 > sx1 + 2) {
+        ctx.fillStyle = hexToRgba(color, 0.16);
+        ctx.beginPath();
+        ctx.moveTo(sx1, box.y + box.h);
+        ctx.lineTo(sx2, box.y + box.h);
+        ctx.lineTo(sx2, box.y + 4);
+        ctx.quadraticCurveTo(sx1 + (sx2 - sx1) * 0.65, box.y + box.h * 0.78, sx1, box.y + box.h);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = hexToRgba(color, 0.65);
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([3, 2]);
+        ctx.beginPath();
+        ctx.moveTo(sx1, box.y + box.h);
+        ctx.quadraticCurveTo(sx1 + (sx2 - sx1) * 0.65, box.y + box.h * 0.78, sx2, box.y + 4);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    if (box.x2 < 0 || box.x1 > w) return;
+
+    const selected = !isPreview && appState && appState.selected_region_id === r.id;
+    const hovered = !isPreview && hoverRegionId === r.id;
+
+    // Flat matte translucent pigment field
+    ctx.fillStyle = hexToRgba(color, r.bypassed ? 0.06 : (selected ? 0.22 : 0.14));
+    ctx.fillRect(box.x1, box.y, box.w, box.h);
+
+    // Top structural header bar
+    const headerH = Math.min(20, box.h * 0.44);
+    ctx.fillStyle = hexToRgba(color, r.bypassed ? 0.16 : (selected ? 0.88 : 0.56));
+    ctx.fillRect(box.x1, box.y, box.w, headerH);
+
+    // Left 2px solid pigment rail
+    ctx.fillStyle = r.bypassed ? hexToRgba(color, 0.35) : color;
+    ctx.fillRect(box.x1, box.y, Math.min(2, box.w), box.h);
+
+    // Precision 1px border (dashed for live paint preview)
+    ctx.strokeStyle = selected ? '#E8E6E1' : (hovered ? color : hexToRgba(color, 0.65));
+    ctx.lineWidth = selected ? 1.5 : 1;
+    if (isPreview) ctx.setLineDash([4, 3]);
+    ctx.strokeRect(box.x1 + 0.5, box.y + 0.5, Math.max(2, box.w - 1), box.h - 1);
+    if (isPreview) ctx.setLineDash([]);
+
+    // Right edge grip indicator when hovered or selected
+    if ((selected || hovered) && box.w >= 18) {
+      ctx.fillStyle = selected ? '#E8E6E1' : color;
+      ctx.fillRect(box.x2 - 3, box.y + headerH + 5, 2, Math.max(4, box.h - headerH - 10));
+    }
+
+    // Crisp region label with parameter summary
+    if (box.w >= 28) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(box.x1 + 5, box.y, box.w - 9, headerH);
+      ctx.clip();
+      ctx.font = '600 10px Inter, "Helvetica Neue", "Segoe UI", sans-serif';
+      ctx.fillStyle = r.bypassed ? '#96938B' : '#111110';
+      ctx.textBaseline = 'middle';
+      const gDb = (r.gain_db != null && Math.abs(r.gain_db) >= 0.2) ? (' · ' + (r.gain_db > 0 ? '+' : '') + r.gain_db.toFixed(1) + 'dB') : '';
+      ctx.fillText(regionSummaryText(r) + gDb, box.x1 + 6, box.y + headerH * 0.5 + 0.5);
+      ctx.restore();
+    }
+
+    if (!isPreview && !r.bypassed && box.w >= 20 && box.h >= 30) {
+      const fi = Math.max(0, Math.min(0.5, r.fade_in_frac || 0));
+      const fo = Math.max(0, Math.min(0.5, r.fade_out_frac || 0));
+      const gdb = Math.max(-24, Math.min(12, r.gain_db || 0));
+      const envTop = box.y + headerH + 3, envBot = box.y + box.h - 3;
+      const envH = Math.max(6, envBot - envTop);
+      const yGain = envBot - ((gdb + 24) / 36) * envH;
+      const xFi = box.x1 + fi * box.w, xFo = box.x2 - fo * box.w;
+      if (fi > 0.005 || fo > 0.005 || Math.abs(gdb) > 0.1 || selected || hovered) {
+        ctx.strokeStyle = selected ? 'rgba(232, 230, 225, 0.85)' : hexToRgba(color, 0.72);
+        ctx.lineWidth = selected ? 1.4 : 1.1;
+        ctx.beginPath();
+        ctx.moveTo(box.x1, fi > 0.005 ? envBot : yGain);
+        ctx.lineTo(xFi, yGain);
+        ctx.lineTo(xFo, yGain);
+        ctx.lineTo(box.x2, fo > 0.005 ? envBot : yGain);
+        ctx.stroke();
+        if (selected || hovered) {
+          ctx.fillStyle = '#E8E6E1';
+          ctx.fillRect(xFi - 3, yGain - 3, 6, 6);
+          ctx.fillRect(xFo - 3, yGain - 3, 6, 6);
+        }
+      }
+    }
+  }
+
+  // ── TIMELINE POINTER INTERACTIONS ──────────────────────────────────
+  elTimelineCanvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (!appState || !appState.has_audio) return;
+    const rect = elTimelineCanvas.getBoundingClientRect();
+    const hit = hitTestRegion(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+    if (hit) {
+      sendCmd({ cmd: 'delete_region', id: hit.region.id });
+    }
+  });
+
+  elTimelineCanvas.addEventListener('pointerdown', (e) => {
+    if (!appState) return;
+    const rect = elTimelineCanvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
+      e.preventDefault();
+      elTimelineCanvas.setPointerCapture(e.pointerId);
+      dragOp = { type: 'pan', startX: mx, origStart: viewStart, origEnd: viewEnd, width: rect.width };
+      elTimelineCanvas.style.cursor = 'grabbing';
+      return;
+    }
+
+    if (e.button !== 0 || !appState.has_audio) return;
+
+    if (my <= RULER_H) {
+      elTimelineCanvas.setPointerCapture(e.pointerId);
+      dragOp = { type: 'seek', width: rect.width };
+      const t = Math.max(0, Math.min(getDuration(), xToTime(mx, rect.width)));
+      playheadSec = t;
+      sendCmd({ cmd: 'seek', time_sec: t });
+      return;
+    }
+
+    const hit = hitTestRegion(mx, my, rect.width, rect.height);
+    if (hit) {
+      elTimelineCanvas.setPointerCapture(e.pointerId);
+      const r = hit.region;
+      if (appState.selected_region_id !== r.id) {
+        appState.selected_region_id = r.id;
+        appState.active_brush = r.effect;
+        updateBrushBar();
+        updateInspectorIfNeeded(true);
+        sendCmd({ cmd: 'select_region', id: r.id });
+      }
+      if (hit.edge === 'fade-in' || hit.edge === 'fade-out') {
+        dragOp = { type: hit.edge, region: r, box: hit.box, moved: false, pushedUndo: false, lastSend: 0 };
+      } else if (hit.edge === 'l') {
+        dragOp = { type: 'resize-l', region: r, origStart: r.start_sec, origEnd: r.end_sec, width: rect.width, moved: false, pushedUndo: false, lastSend: 0 };
+      } else if (hit.edge === 'r') {
+        dragOp = { type: 'resize-r', region: r, origStart: r.start_sec, origEnd: r.end_sec, width: rect.width, moved: false, pushedUndo: false, lastSend: 0 };
+      } else {
+        dragOp = { type: 'move', region: r, clickTime: xToTime(mx, rect.width), origStart: r.start_sec, origEnd: r.end_sec, width: rect.width, moved: false, pushedUndo: false, lastSend: 0 };
+      }
+      return;
+    }
+
+    elTimelineCanvas.setPointerCapture(e.pointerId);
+    const srcDur = getSourceDuration();
+    const t0 = Math.max(0, Math.min(srcDur, snapTime(xToTime(mx, rect.width))));
+    dragOp = { type: 'paint', startSec: t0, curSec: t0, width: rect.width };
+  });
+
+  elTimelineCanvas.addEventListener('pointermove', (e) => {
+    const rect = elTimelineCanvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    if (!dragOp) {
+      if (my <= RULER_H) {
+        hoverRegionId = null;
+        elTimelineCanvas.style.cursor = 'pointer';
+        return;
+      }
+      const hit = hitTestRegion(mx, my, rect.width, rect.height);
+      if (hit) {
+        hoverRegionId = hit.region.id;
+        elTimelineCanvas.style.cursor = (hit.edge === 'l' || hit.edge === 'r') ? 'ew-resize' : ((hit.edge === 'fade-in' || hit.edge === 'fade-out') ? 'move' : 'grab');
+      } else {
+        hoverRegionId = null;
+        elTimelineCanvas.style.cursor = e.altKey ? 'grab' : 'crosshair';
+      }
+      return;
+    }
+
+    const srcDur = getSourceDuration();
+    const now = performance.now();
+
+    if (dragOp.type === 'pan') {
+      const span = dragOp.origEnd - dragOp.origStart;
+      const dxFrac = -((mx - dragOp.startX) / Math.max(1, dragOp.width)) * span;
+      let ns = dragOp.origStart + dxFrac;
+      if (ns < 0) ns = 0;
+      if (ns + span > 1) ns = 1 - span;
+      viewStart = Math.max(0, ns);
+      viewEnd = Math.min(1, ns + span);
+    } else if (dragOp.type === 'seek') {
+      const t = Math.max(0, Math.min(getDuration(), xToTime(mx, rect.width)));
+      playheadSec = t;
+      if (!dragOp.lastSend || now - dragOp.lastSend > 40) {
+        sendCmd({ cmd: 'seek', time_sec: t });
+        dragOp.lastSend = now;
+      }
+    } else if (dragOp.type === 'paint') {
+      dragOp.curSec = Math.max(0, Math.min(srcDur, snapTime(xToTime(mx, rect.width))));
+    } else if (dragOp.type === 'move') {
+      const dt = xToTime(mx, rect.width) - dragOp.clickTime;
+      const len = dragOp.origEnd - dragOp.origStart;
+      let ns = snapTime(dragOp.origStart + dt);
+      ns = Math.max(0, Math.min(srcDur - len, ns));
+      const ne = ns + len;
+      if (Math.abs(ns - dragOp.region.start_sec) > 1e-4) {
+        dragOp.moved = true;
+        dragOp.region.start_sec = ns;
+        dragOp.region.end_sec = ne;
+        elInspEyebrow.textContent = formatEyebrow(getActiveInspectorContext());
+        if (!dragOp.pushedUndo || now - dragOp.lastSend > 35) {
+          sendCmd({ cmd: 'update_region', id: dragOp.region.id, start_sec: ns, end_sec: ne, push_undo: !dragOp.pushedUndo });
+          dragOp.pushedUndo = true;
+          dragOp.lastSend = now;
+        }
+      }
+    } else if (dragOp.type === 'resize-l') {
+      let ns = snapTime(xToTime(mx, rect.width));
+      ns = Math.max(0, Math.min(dragOp.origEnd - MIN_REGION_SEC, ns));
+      if (Math.abs(ns - dragOp.region.start_sec) > 1e-4) {
+        dragOp.moved = true;
+        dragOp.region.start_sec = ns;
+        elInspEyebrow.textContent = formatEyebrow(getActiveInspectorContext());
+        if (!dragOp.pushedUndo || now - dragOp.lastSend > 35) {
+          sendCmd({ cmd: 'update_region', id: dragOp.region.id, start_sec: ns, end_sec: dragOp.region.end_sec, push_undo: !dragOp.pushedUndo });
+          dragOp.pushedUndo = true;
+          dragOp.lastSend = now;
+        }
+      }
+    } else if (dragOp.type === 'resize-r') {
+      let ne = snapTime(xToTime(mx, rect.width));
+      ne = Math.max(dragOp.origStart + MIN_REGION_SEC, Math.min(srcDur, ne));
+      if (Math.abs(ne - dragOp.region.end_sec) > 1e-4) {
+        dragOp.moved = true;
+        dragOp.region.end_sec = ne;
+        elInspEyebrow.textContent = formatEyebrow(getActiveInspectorContext());
+        if (!dragOp.pushedUndo || now - dragOp.lastSend > 35) {
+          sendCmd({ cmd: 'update_region', id: dragOp.region.id, start_sec: dragOp.region.start_sec, end_sec: ne, push_undo: !dragOp.pushedUndo });
+          dragOp.pushedUndo = true;
+          dragOp.lastSend = now;
+        }
+      }
+    } else if (dragOp.type === 'fade-in' || dragOp.type === 'fade-out') {
+      const box = regionRect(dragOp.region, rect.width, rect.height);
+      const headerH = Math.min(20, box.h * 0.44);
+      const envTop = box.y + headerH + 3, envBot = box.y + box.h - 3;
+      const envH = Math.max(6, envBot - envTop);
+      const normY = Math.max(0, Math.min(1, (envBot - my) / envH));
+      dragOp.region.gain_db = Math.max(-24, Math.min(12, Math.round((-24 + normY * 36) * 2) / 2));
+      if (dragOp.type === 'fade-in') dragOp.region.fade_in_frac = Math.max(0, Math.min(0.5, (mx - box.x1) / Math.max(1, box.w)));
+      else dragOp.region.fade_out_frac = Math.max(0, Math.min(0.5, (box.x2 - mx) / Math.max(1, box.w)));
+      dragOp.moved = true;
+      syncInspectorValues(getActiveInspectorContext());
+      if (!dragOp.pushedUndo || now - dragOp.lastSend > 35) {
+        sendCmd({ cmd: 'update_region_envelope', id: dragOp.region.id, gain_db: dragOp.region.gain_db, fade_in_frac: dragOp.region.fade_in_frac || 0, fade_out_frac: dragOp.region.fade_out_frac || 0, push_undo: !dragOp.pushedUndo });
+        dragOp.pushedUndo = true;
+        dragOp.lastSend = now;
+      }
+    }
+  });
+
+  function finishTimelineDrag(e) {
+    if (!dragOp) return;
+    if (elTimelineCanvas.hasPointerCapture(e.pointerId)) {
+      elTimelineCanvas.releasePointerCapture(e.pointerId);
+    }
+    const op = dragOp;
+    dragOp = null;
+    elTimelineCanvas.style.cursor = 'crosshair';
+
+    if (op.type === 'paint') {
+      const s = Math.min(op.startSec, op.curSec);
+      const en = Math.max(op.startSec, op.curSec);
+      if (en - s >= MIN_REGION_SEC) {
+        sendCmd({ cmd: 'add_region', effect: appState.active_brush, start_sec: s, end_sec: en });
+      } else {
+        sendCmd({ cmd: 'select_region', id: null });
+      }
+    } else if ((op.type === 'move' || op.type === 'resize-l' || op.type === 'resize-r') && op.moved) {
+      sendCmd({
+        cmd: 'update_region',
+        id: op.region.id,
+        start_sec: op.region.start_sec,
+        end_sec: op.region.end_sec,
+        push_undo: !op.pushedUndo,
+      });
+    } else if ((op.type === 'fade-in' || op.type === 'fade-out') && op.moved) {
+      sendCmd({
+        cmd: 'update_region_envelope',
+        id: op.region.id,
+        gain_db: op.region.gain_db || 0,
+        fade_in_frac: op.region.fade_in_frac || 0,
+        fade_out_frac: op.region.fade_out_frac || 0,
+        push_undo: !op.pushedUndo,
+      });
+    }
+  }
+
+  elTimelineCanvas.addEventListener('pointerup', finishTimelineDrag);
+  elTimelineCanvas.addEventListener('pointercancel', finishTimelineDrag);
+
+  elTimelineCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const rect = elTimelineCanvas.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    if (e.shiftKey) {
+      const span = viewEnd - viewStart;
+      panViewport((e.deltaY > 0 ? 0.12 : -0.12) * span);
+    } else {
+      const factor = e.deltaY > 0 ? 1.18 : 1 / 1.18;
+      zoomViewport(factor, frac);
+    }
+  }, { passive: false });
+
+  // ── MINIMAP INTERACTION ────────────────────────────────────────────
+  let minimapDrag = null;
+  elMinimapWrap.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !appState || !appState.has_audio) return;
+    elMinimapWrap.setPointerCapture(e.pointerId);
+    const rect = elMinimapWrap.getBoundingClientRect();
+    const f = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const span = viewEnd - viewStart;
+    if (f >= viewStart && f <= viewEnd) {
+      minimapDrag = { offset: f - viewStart, span: span };
+    } else {
+      let ns = f - span * 0.5;
+      ns = Math.max(0, Math.min(1 - span, ns));
+      viewStart = ns;
+      viewEnd = ns + span;
+      minimapDrag = { offset: span * 0.5, span: span };
+    }
+  });
+
+  elMinimapWrap.addEventListener('pointermove', (e) => {
+    if (!minimapDrag) return;
+    const rect = elMinimapWrap.getBoundingClientRect();
+    const f = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    let ns = f - minimapDrag.offset;
+    ns = Math.max(0, Math.min(1 - minimapDrag.span, ns));
+    viewStart = ns;
+    viewEnd = ns + minimapDrag.span;
+  });
+
+  const endMinimap = (e) => {
+    if (!minimapDrag) return;
+    minimapDrag = null;
+    if (elMinimapWrap.hasPointerCapture(e.pointerId)) elMinimapWrap.releasePointerCapture(e.pointerId);
+  };
+  elMinimapWrap.addEventListener('pointerup', endMinimap);
+  elMinimapWrap.addEventListener('pointercancel', endMinimap);
+
+  // ── TOP BAR & INSPECTOR ACTIONS ────────────────────────────────────
+  elBtnCapture.addEventListener('click', () => {
+    if (!appState) return;
+    sendCmd({ cmd: appState.is_capturing ? 'stop_capture' : 'start_capture' });
+  });
+
+  elBtnPlay.addEventListener('click', () => {
+    if (!appState) return;
+    if (appState.auditioning) sendCmd({ cmd: 'stop' });
+    else sendCmd({ cmd: 'toggle_play' });
+  });
+
+  elBtnModeSolo.addEventListener('click', () => sendCmd({ cmd: 'set_mode', mode: 'Solo' }));
+  elBtnModeSong.addEventListener('click', () => sendCmd({ cmd: 'set_mode', mode: 'WithSong' }));
+  elBtnImport.addEventListener('click', () => elWavInput.click());
+  elWavInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) uploadWavFile(file);
+    elWavInput.value = '';
+  });
+  elBtnExport.addEventListener('click', () => sendCmd({ cmd: 'export_wav' }));
+
+  // Native OS Drag Out: press & drag directly onto FL Studio's Playlist
+  let dragOutArmed = null;
+  elBtnDragOut.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || elBtnDragOut.disabled) return;
+    e.preventDefault();
+    dragOutArmed = { x: e.clientX, y: e.clientY, triggered: false };
+    setFooterStatus('Drag directly onto FL Studio Playlist...', false);
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!dragOutArmed || dragOutArmed.triggered) return;
+    if (Math.hypot(e.clientX - dragOutArmed.x, e.clientY - dragOutArmed.y) >= 4) {
+      dragOutArmed.triggered = true;
+      sendCmd({ cmd: 'drag_out_wav' }).finally(() => { dragOutArmed = null; });
+    }
+  });
+  window.addEventListener('pointerup', () => {
+    if (dragOutArmed && !dragOutArmed.triggered) {
+      dragOutArmed = null;
+      sendCmd({ cmd: 'export_wav' });
+    }
+  });
+
+  // Native OS Multi-File Drag Out for separated effect Stems
+  let dragStemsArmed = null;
+  elBtnDragStems.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || elBtnDragStems.disabled) return;
+    e.preventDefault();
+    dragStemsArmed = { x: e.clientX, y: e.clientY, triggered: false };
+    setFooterStatus('Drag onto FL Studio Playlist to drop all effect stems...', false);
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!dragStemsArmed || dragStemsArmed.triggered) return;
+    if (Math.hypot(e.clientX - dragStemsArmed.x, e.clientY - dragStemsArmed.y) >= 4) {
+      dragStemsArmed.triggered = true;
+      sendCmd({ cmd: 'drag_out_stems' }).finally(() => { dragStemsArmed = null; });
+    }
+  });
+  window.addEventListener('pointerup', () => {
+    if (dragStemsArmed && !dragStemsArmed.triggered) {
+      dragStemsArmed = null;
+      sendCmd({ cmd: 'export_stems' });
+    }
+  });
+
+  // Reference Beat Track
+  async function loadBeatFile(file) {
+    if (!file) return;
+    setFooterStatus('Loading beat ' + file.name + '...', false);
+    try {
+      const buf = await file.arrayBuffer();
+      const res = await fetch('/api/load_beat?name=' + encodeURIComponent(file.name), {
+        method: 'POST',
+        headers: { 'x-filename': encodeURIComponent(file.name) },
+        body: buf,
+      });
+      const data = await res.json();
+      if (!res.ok) { setFooterStatus(data.error || 'Beat load failed', true); return; }
+      applyState(data, true);
+      await fetchBeatPeaks();
+    } catch (err) {
+      setFooterStatus('Beat load error: ' + err.message, true);
+    }
+  }
+  elBtnLoadBeat.addEventListener('click', () => elBeatFileInput.click());
+  elBeatFileInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) loadBeatFile(file);
+    elBeatFileInput.value = '';
+  });
+  elBtnBeatMute.addEventListener('click', () => {
+    if (!appState) return;
+    sendCmd({ cmd: 'set_beat_params', gain: Number(elBeatGainSlider.value) / 100, muted: !appState.beat_muted });
+  });
+  let lastBeatSend = 0;
+  elBeatGainSlider.addEventListener('input', () => {
+    if (!appState) return;
+    const now = performance.now();
+    if (now - lastBeatSend > 35) {
+      lastBeatSend = now;
+      sendCmd({ cmd: 'set_beat_params', gain: Number(elBeatGainSlider.value) / 100, muted: !!appState.beat_muted });
+    }
+  });
+  elBeatGainSlider.addEventListener('change', () => {
+    if (!appState) return;
+    sendCmd({ cmd: 'set_beat_params', gain: Number(elBeatGainSlider.value) / 100, muted: !!appState.beat_muted });
+  });
+  elBtnRemoveBeat.addEventListener('click', () => sendCmd({ cmd: 'clear_beat' }));
+
+  // Saveable Presets
+  elPresetSelect.addEventListener('change', () => {
+    const val = elPresetSelect.value;
+    elBtnDeletePreset.disabled = !val.startsWith('U:');
+    if (!val || !appState || !appState.presets) return;
+    const isFactory = val.startsWith('F:'), pName = val.slice(2);
+    const cur = getActiveInspectorContext();
+    if (!cur) return;
+    const found = appState.presets.find(p => p.effect === cur.effect && p.factory === isFactory && p.name === pName);
+    if (found) {
+      const next = Object.assign({}, found.params);
+      if (cur.isRegion) cur.region.params = next;
+      else appState.brush_defaults[cur.effect] = next;
+      commitParamChange(cur, next, true);
+      syncInspectorValues(getActiveInspectorContext());
+      setFooterStatus('Loaded preset "' + found.name + '"', true);
+    }
+  });
+  function exitPresetNaming() {
+    presetNamingMode = false;
+    elPresetNameInput.style.display = 'none';
+    elPresetSelect.style.display = '';
+    elBtnSavePreset.textContent = 'Save';
+    elPresetNameInput.value = '';
+    const cur = getActiveInspectorContext();
+    if (cur) refreshPresetSelector(cur);
+  }
+  function submitNewPreset() {
+    const name = elPresetNameInput.value.trim();
+    const cur = getActiveInspectorContext();
+    if (!name || !cur) { exitPresetNaming(); return; }
+    sendCmd({ cmd: 'save_preset', name: name, effect: cur.effect, params: cur.params }).then(() => {
+      exitPresetNaming();
+      elPresetSelect.value = 'U:' + name;
+      elBtnDeletePreset.disabled = false;
+    });
+  }
+  elBtnSavePreset.addEventListener('click', () => {
+    if (!presetNamingMode) {
+      presetNamingMode = true;
+      elPresetSelect.style.display = 'none';
+      elPresetNameInput.style.display = '';
+      elBtnSavePreset.textContent = 'OK';
+      elPresetNameInput.value = '';
+      elPresetNameInput.focus();
+    } else {
+      submitNewPreset();
+    }
+  });
+  elPresetNameInput.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); submitNewPreset(); }
+    else if (e.key === 'Escape') { e.preventDefault(); exitPresetNaming(); }
+  });
+  elBtnDeletePreset.addEventListener('click', () => {
+    const val = elPresetSelect.value;
+    if (!val.startsWith('U:')) return;
+    const cur = getActiveInspectorContext();
+    if (!cur) return;
+    sendCmd({ cmd: 'delete_preset', name: val.slice(2), effect: cur.effect }).then(() => {
+      elPresetSelect.value = '';
+      elBtnDeletePreset.disabled = true;
+    });
+  });
+  elBtnSnap.addEventListener('click', () => sendCmd({ cmd: 'set_snap', snap: !(appState && appState.snap) }));
+  elBtnUndo.addEventListener('click', () => sendCmd({ cmd: 'undo' }));
+  elBtnRedo.addEventListener('click', () => sendCmd({ cmd: 'redo' }));
+  elBtnClear.addEventListener('click', () => sendCmd({ cmd: 'clear_regions' }));
+  elBtnRemoveAudio.addEventListener('click', () => {
+    viewStart = 0;
+    viewEnd = 1;
+    sendCmd({ cmd: 'clear_audio' });
+  });
+
+  elZoomOut.addEventListener('click', () => zoomViewport(1.35, 0.5));
+  elZoomIn.addEventListener('click', () => zoomViewport(1 / 1.35, 0.5));
+  elZoomFit.addEventListener('click', () => { viewStart = 0; viewEnd = 1; updateTopBar(); });
+
+  elBtnAudition.addEventListener('click', () => {
+    const sel = getSelectedRegion();
+    if (sel) sendCmd({ cmd: 'audition_region', id: sel.id });
+  });
+  elBtnDuplicate.addEventListener('click', () => {
+    const sel = getSelectedRegion();
+    if (sel) sendCmd({ cmd: 'duplicate_region', id: sel.id });
+  });
+  elBtnBypass.addEventListener('click', () => {
+    const sel = getSelectedRegion();
+    if (sel) sendCmd({ cmd: 'toggle_bypass_region', id: sel.id });
+  });
+  elBtnDelete.addEventListener('click', () => {
+    const sel = getSelectedRegion();
+    if (sel) sendCmd({ cmd: 'delete_region', id: sel.id });
+  });
+
+  // BPM vertical drag
+  let bpmDrag = null;
+  elBpmBox.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !appState) return;
+    elBpmBox.setPointerCapture(e.pointerId);
+    bpmDrag = { startY: e.clientY, startBpm: appState.bpm || 120, lastSend: 0 };
+  });
+  elBpmBox.addEventListener('pointermove', (e) => {
+    if (!bpmDrag) return;
+    const dy = bpmDrag.startY - e.clientY;
+    const step = e.shiftKey ? 0.1 : 0.5;
+    const raw = bpmDrag.startBpm + (dy * (e.shiftKey ? 0.08 : 0.45));
+    const bpm = Math.max(40, Math.min(240, Math.round(raw / step) * step));
+    elBpmVal.textContent = bpm.toFixed(1);
+    appState.bpm = bpm;
+    const now = performance.now();
+    if (now - bpmDrag.lastSend > 40) {
+      sendCmd({ cmd: 'set_bpm', bpm: bpm });
+      bpmDrag.lastSend = now;
+    }
+  });
+  const endBpm = (e) => {
+    if (!bpmDrag) return;
+    const finalBpm = appState.bpm;
+    bpmDrag = null;
+    if (elBpmBox.hasPointerCapture(e.pointerId)) elBpmBox.releasePointerCapture(e.pointerId);
+    sendCmd({ cmd: 'set_bpm', bpm: finalBpm });
+  };
+  elBpmBox.addEventListener('pointerup', endBpm);
+  elBpmBox.addEventListener('pointercancel', endBpm);
+  elBpmBox.addEventListener('dblclick', () => sendCmd({ cmd: 'set_bpm', bpm: 120.0 }));
+
+  // ── FULL-WINDOW WAV DRAG & DROP ────────────────────────────────────
+  let dragDepth = 0;
+  window.addEventListener('dragenter', (e) => {
+    e.preventDefault();
+    dragDepth++;
+    elDropOverlay.classList.add('visible');
+  });
+  window.addEventListener('dragover', (e) => {
+    e.preventDefault();
+  });
+  window.addEventListener('dragleave', (e) => {
+    e.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) elDropOverlay.classList.remove('visible');
+  });
+  window.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    elDropOverlay.classList.remove('visible');
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length > 0) {
+      const wav = Array.from(files).find(f => f.name.toLowerCase().endsWith('.wav')) || files[0];
+      uploadWavFile(wav);
+    }
+  });
+
+  // ── KEYBOARD SHORTCUTS ─────────────────────────────────────────────
+  window.addEventListener('keydown', (e) => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
+    const mod = e.ctrlKey || e.metaKey;
+
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (appState && appState.has_audio && !appState.is_capturing) {
+        sendCmd({ cmd: appState.auditioning ? 'stop' : 'toggle_play' });
+      }
+      return;
+    }
+
+    if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      sendCmd({ cmd: 'undo' });
+      return;
+    }
+
+    if ((mod && e.key.toLowerCase() === 'y') || (mod && e.shiftKey && e.key.toLowerCase() === 'z')) {
+      e.preventDefault();
+      sendCmd({ cmd: 'redo' });
+      return;
+    }
+
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      const sel = getSelectedRegion();
+      if (sel) {
+        e.preventDefault();
+        sendCmd({ cmd: 'delete_region', id: sel.id });
+      }
+      return;
+    }
+
+    if (!mod && !e.altKey && meta && e.key >= '0' && e.key <= '9') {
+      const idx = e.key === '0' ? 9 : (parseInt(e.key, 10) - 1);
+      if (meta.effects[idx]) {
+        sendCmd({ cmd: 'select_brush', effect: meta.effects[idx].kind });
+      }
+    }
+  });
+
+  // ── POLLING & BOOTSTRAP ────────────────────────────────────────────
+  async function pollLoop() {
+    try {
+      if (!document.hidden && !dragOp && !activeParamDrag && !bpmDrag) {
+        const st = await apiGet('/api/state');
+        applyState(st, false);
+      }
+    } catch (_) {
+    }
+    const interval = document.hidden
+      ? 500
+      : ((appState && (appState.playing || appState.auditioning || appState.is_capturing || appState.is_rendering)) ? 80 : 220);
+    setTimeout(pollLoop, interval);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      lastStatePollMs = performance.now();
+      apiGet('/api/state').then(st => applyState(st, false)).catch(() => {});
+    }
+  });
+
+  async function init() {
+    try {
+      meta = await apiGet('/api/meta');
+      for (const eff of meta.effects) {
+        effectByKind[eff.kind] = eff;
+      }
+      buildBrushBar();
+      const st = await apiGet('/api/state');
+      applyState(st, false);
+      await fetchPeaks();
+      updateInspectorIfNeeded(true);
+    } catch (err) {
+      console.error('Vantal init failed:', err);
+      setFooterStatus('Initialization error', true);
+    }
+    requestAnimationFrame(renderFrame);
+    setTimeout(pollLoop, 150);
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
