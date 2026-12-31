@@ -1081,7 +1081,7 @@
     </div>
   </header>
 
-  <!-- 16 EFFECT BRUSHES -->
+  <!-- 24 EFFECT BRUSHES -->
   <nav class="brushbar" id="brushBar"></nav>
 
   <!-- TIMELINE WORKSPACE -->
@@ -1159,7 +1159,7 @@
       <span><b>Wheel</b> Zoom</span>
       <span><b>Alt+Drag</b> Pan</span>
       <span><b>RMB</b> Delete</span>
-      <span><b>1–0 / Q–P</b> Brushes</span>
+      <span><b>1–0 / Q–P / A–F</b> Brushes</span>
       <span><b>Shift</b> Fine</span>
     </span>
   </footer>
@@ -1185,6 +1185,7 @@
   let peaksData = { generation: -1, bin_size: 256, sample_rate: 44100, total_samples: 0, duration_sec: 0, peaks: [] };
   let beatPeaksData = { generation: -1, bin_size: 256, sample_rate: 44100, total_samples: 0, duration_sec: 0, peaks: [] };
   let presetNamingMode = false;
+  let lastPresetListKey = '';
 
   let viewStart = 0.0;
   let viewEnd = 1.0;
@@ -1698,6 +1699,11 @@
   }
 
   const BRUSH_KEYS = ['1','2','3','4','5','6','7','8','9','0','Q','W','E','R','T','Y','U','I','O','P','A','S','D','F'];
+  const BRUSH_CODES = [
+    'Digit1','Digit2','Digit3','Digit4','Digit5','Digit6','Digit7','Digit8','Digit9','Digit0',
+    'KeyQ','KeyW','KeyE','KeyR','KeyT','KeyY','KeyU','KeyI','KeyO','KeyP',
+    'KeyA','KeyS','KeyD','KeyF'
+  ];
 
   function buildBrushBar() {
     elBrushBar.innerHTML = '';
@@ -1812,7 +1818,11 @@
 
   function refreshPresetSelector(ctx) {
     if (!appState || !appState.presets || presetNamingMode) return;
+    if (document.activeElement === elPresetSelect) return;
     const list = appState.presets.filter(p => p.effect === ctx.effect);
+    const listKey = ctx.effect + '|' + list.map(p => (p.factory ? 'F:' : 'U:') + p.name).join('|');
+    if (listKey === lastPresetListKey) return;
+    lastPresetListKey = listKey;
     const prevVal = elPresetSelect.value;
     elPresetSelect.innerHTML = '<option value="">Presets (' + list.length + ')</option>';
     for (let i = 0; i < list.length; i++) {
@@ -3130,7 +3140,7 @@
         ctx.moveTo(sx1, box.y + box.h);
         ctx.lineTo(sx2, box.y + box.h);
         ctx.lineTo(sx2, box.y + 2);
-        ctx.bezierCurveTo(sx1 + (sx2 - sx1) * 0.72, box.y + box.h * 0.85, sx1 + (sx2 - sx1) * 0.88, box.y + box.h * 0.35, sx1, box.y + box.h);
+        ctx.bezierCurveTo(sx1 + (sx2 - sx1) * 0.88, box.y + box.h * 0.35, sx1 + (sx2 - sx1) * 0.72, box.y + box.h * 0.85, sx1, box.y + box.h);
         ctx.closePath();
         ctx.fill();
 
@@ -3782,8 +3792,8 @@
       return;
     }
 
-    if (!mod && !e.altKey && meta && e.key.length === 1) {
-      const idx = BRUSH_KEYS.indexOf(e.key.toUpperCase());
+    if (!mod && !e.altKey && meta) {
+      const idx = BRUSH_CODES.indexOf(e.code);
       if (idx >= 0 && meta.effects[idx]) {
         sendCmd({ cmd: 'select_brush', effect: meta.effects[idx].kind });
       }

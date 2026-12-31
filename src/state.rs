@@ -109,6 +109,7 @@ pub struct PersistedProject {
     pub audio_sample_rate: f32,
     pub capture_origin_samples: i64,
     pub audio_wav_b64: Option<String>,
+    pub audio_cache_path: Option<String>,
     #[serde(skip)]
     pub hydrated: bool,
 }
@@ -122,6 +123,7 @@ impl PersistedProject {
             audio_sample_rate: 44100.0,
             capture_origin_samples: 0,
             audio_wav_b64: None,
+            audio_cache_path: None,
             hydrated: true,
         }
     }
@@ -149,6 +151,7 @@ pub struct EngineState {
     pub mode: PlaybackMode,
     pub source: Arc<AudioClip>,
     pub cached_wav_b64: Option<String>,
+    pub cached_audio_path: Option<String>,
     pub beat: Arc<AudioClip>,
     pub beat_gain: f32,
     pub beat_muted: bool,
@@ -171,6 +174,7 @@ impl EngineState {
             mode: PlaybackMode::Solo,
             source: Arc::new(AudioClip::empty(sample_rate)),
             cached_wav_b64: None,
+            cached_audio_path: None,
             beat: Arc::new(AudioClip::empty(sample_rate)),
             beat_gain: 0.70,
             beat_muted: false,
@@ -201,6 +205,7 @@ impl EngineState {
             guard.capture_origin_samples = self.source.capture_origin_samples;
             if audio_changed {
                 guard.audio_wav_b64 = self.cached_wav_b64.clone();
+                guard.audio_cache_path = self.cached_audio_path.clone();
             }
             guard.hydrated = true;
         }
@@ -357,6 +362,78 @@ pub fn decode_clip_base64(
         .decode(b64.as_bytes())
         .map_err(|e| format!("Base64 decode error: {e}"))?;
     decode_wav_bytes(&bytes, name, target_sample_rate)
+}
+
+fn cache_dir_path() -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Vantal")
+        .join("cache");
+
+    #[cfg(not(target_os = "windows"))]
+    let dir = std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join(".config").join("Vantal").join("cache"))
+        .unwrap_or_else(|| std::env::temp_dir().join("Vantal").join("cache"));
+
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn persist_clip(clip: &AudioClip) -> (Option<String>, Option<String>) {
+    if clip.is_empty() {
+        return (None, None);
+    }
+    if clip.duration_sec() <= 90.0 {
+        return (encode_clip_base64(clip), None);
+    }
+    let Ok(bytes) = encode_wav_24bit(&clip.left, &clip.right, clip.sample_rate) else {
+        return (None, None);
+    };
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let hash = hasher.finish();
+    let path = cache_dir_path().join(format!("clip_{hash:016x}_{}.wav", clip.len()));
+    if path.exists() || std::fs::write(&path, bytes).is_ok() {
+        (None, Some(path.to_string_lossy().into_owned()))
+    } else {
+        (None, None)
+    }
+}
+
+pub fn load_clip_from_cache(
+    path: &str,
+    name: String,
+    target_sample_rate: f32,
+) -> Result<AudioClip, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("Cache read error: {e}"))?;
+    decode_wav_bytes(&bytes, name, target_sample_rate)
+}
+
+pub fn prune_old_cache_files(max_age_days: u64) {
+    let dir = cache_dir_path();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let max_age = std::time::Duration::from_secs(max_age_days.saturating_mul(86_400));
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("wav") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if let Ok(modified) = meta.modified() {
+                if let Ok(age) = now.duration_since(modified) {
+                    if age > max_age {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub fn resample_stereo(

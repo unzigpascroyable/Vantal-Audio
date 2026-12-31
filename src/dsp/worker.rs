@@ -14,7 +14,8 @@ use crate::dsp::effects::{render_effect_stems, render_timeline};
 use crate::model::{pack_lanes, EffectParams, EffectPreset, EffectRegion, EffectType, PlaybackMode};
 use crate::platform::drag_out::{drag_out_rendered_wav, drag_out_stems, export_rendered_wav, export_stems_folder};
 use crate::state::{
-    decode_clip_base64, decode_wav_bytes, encode_clip_base64, save_user_presets, AudioClip,
+    decode_clip_base64, decode_wav_bytes, load_clip_from_cache, persist_clip,
+    prune_old_cache_files, save_user_presets, AudioClip,
     CaptureChunk, EngineState, RenderedAudio, VantalParams, MAX_CAPTURE_SECONDS, PEAK_BIN_SIZE,
 };
 
@@ -285,18 +286,22 @@ impl SharedState {
         };
 
         let sr = self.sample_rate();
-        let decoded_clip = match persisted.audio_wav_b64.as_deref() {
-            Some(b64) if !b64.is_empty() => {
-                match decode_clip_base64(b64, persisted.audio_name.clone(), sr) {
-                    Ok(mut clip) => {
-                        clip.capture_origin_samples = persisted.capture_origin_samples;
-                        Some(clip)
-                    }
-                    Err(_) => None,
-                }
+        let decoded_clip = match (
+            persisted.audio_wav_b64.as_deref(),
+            persisted.audio_cache_path.as_deref(),
+        ) {
+            (Some(b64), _) if !b64.is_empty() => {
+                decode_clip_base64(b64, persisted.audio_name.clone(), sr).ok()
+            }
+            (_, Some(path)) if !path.is_empty() => {
+                load_clip_from_cache(path, persisted.audio_name.clone(), sr).ok()
             }
             _ => None,
-        };
+        }
+        .map(|mut clip| {
+            clip.capture_origin_samples = persisted.capture_origin_samples;
+            clip
+        });
 
         let mut engine = self.engine.lock();
         engine.snapshot = persisted.snapshot;
@@ -310,10 +315,15 @@ impl SharedState {
         if let Some(clip) = decoded_clip {
             engine.source = Arc::new(clip);
             engine.cached_wav_b64 = persisted.audio_wav_b64;
+            engine.cached_audio_path = persisted.audio_cache_path;
             engine.status_message = format!("Restored {}", engine.source.name);
         } else {
             engine.source = Arc::new(AudioClip::empty(sr));
             engine.cached_wav_b64 = None;
+            engine.cached_audio_path = None;
+            if persisted.audio_cache_path.is_some() {
+                engine.status_message = "Cached audio file missing — re-import WAV".to_string();
+            }
         }
 
         let mode_byte = match engine.mode {
@@ -343,7 +353,7 @@ impl SharedState {
 
         let clip = decode_wav_bytes(bytes, clean_name.clone(), sr)?;
         let dur = clip.duration_sec();
-        let cached_b64 = encode_clip_base64(&clip);
+        let (cached_b64, cached_path) = persist_clip(&clip);
 
         {
             let mut engine = self.engine.lock();
@@ -361,6 +371,7 @@ impl SharedState {
             }
             engine.source = Arc::new(clip);
             engine.cached_wav_b64 = cached_b64;
+            engine.cached_audio_path = cached_path;
             engine.status_message = format!("Loaded {clean_name} ({dur:.2}s)");
             engine.sync_to_params(&self.params, true);
         }
@@ -504,7 +515,7 @@ impl SharedState {
                             capture_origin_samples: capture_origin,
                         };
                         let dur = clip.duration_sec();
-                        let b64 = encode_clip_base64(&clip);
+                        let (b64, cached_path) = persist_clip(&clip);
 
                         {
                             let mut engine = shared.engine.lock();
@@ -517,6 +528,7 @@ impl SharedState {
                             }
                             engine.source = Arc::new(clip);
                             engine.cached_wav_b64 = b64;
+                            engine.cached_audio_path = cached_path;
                             let mins = (dur / 60.0).floor() as u64;
                             let rem = dur - (mins as f64) * 60.0;
                             engine.status_message = if mins > 0 {
@@ -930,6 +942,7 @@ impl SharedState {
                     engine.redo_stack.clear();
                     engine.source = Arc::new(AudioClip::empty(sr));
                     engine.cached_wav_b64 = None;
+                    engine.cached_audio_path = None;
                     engine.status_message =
                         "Audio removed — drop a .wav file or press Capture".to_string();
                     engine.sync_to_params(&self.params, true);
@@ -1238,7 +1251,9 @@ impl RenderWorker {
     ) {
         let _ = thread::Builder::new()
             .name("vantal-render-worker".to_string())
-            .spawn(move || loop {
+            .spawn(move || {
+                prune_old_cache_files(30);
+                loop {
                 while garbage_rx.try_recv().is_ok() {}
                 while beat_garbage_rx.try_recv().is_ok() {}
 
@@ -1305,6 +1320,7 @@ impl RenderWorker {
                     }
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
+            }
             });
     }
 }
