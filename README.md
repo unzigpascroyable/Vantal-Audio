@@ -21,7 +21,7 @@ Instead of automating dozens of mixer tracks and send buses for vocal chops, stu
 
 ## Features
 
-- **16 Paintable Effects** — Brush effects onto the timeline with automatic non-overlapping lane packing, BPM grid snapping (40–240 BPM), and 64-level undo/redo.
+- **24 Paintable Effects** — Brush effects onto the timeline with automatic non-overlapping lane packing, BPM grid snapping (40–240 BPM), and 64-level undo/redo.
 - **Per-Region Dynamics** — Shape every painted region individually with Gain (`-24 dB` to `+12 dB`) and draggable Fade-In / Fade-Out handles.
 - **Full-Track Capture & Import** — Auto-sync capture to DAW Play/Stop transport (up to 60 minutes) or drag-and-drop any `.wav` file.
 - **Reference Beat Auditioning** — Load an instrumental `.wav` to switch between **Solo** and **With Song** modes without baking the beat into exports.
