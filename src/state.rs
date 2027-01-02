@@ -76,17 +76,22 @@ pub struct RenderedAudio {
     pub generation: u64,
     pub bin_size: usize,
     pub peaks: Vec<f32>,
+    pub peak_tones: Vec<f32>,
+    pub dry_source: Arc<AudioClip>,
 }
 
 impl RenderedAudio {
     pub fn empty(sample_rate: f32) -> Self {
+        let sr = sample_rate.max(8000.0);
         Self {
             left: Vec::new(),
             right: Vec::new(),
-            sample_rate: sample_rate.max(8000.0),
+            sample_rate: sr,
             generation: 0,
             bin_size: PEAK_BIN_SIZE,
             peaks: Vec::new(),
+            peak_tones: Vec::new(),
+            dry_source: Arc::new(AudioClip::empty(sr)),
         }
     }
 
@@ -143,6 +148,12 @@ impl Default for VantalParams {
     }
 }
 
+#[derive(Clone)]
+pub struct UndoEntry {
+    pub snapshot: Snapshot,
+    pub source: Arc<AudioClip>,
+}
+
 pub struct EngineState {
     pub snapshot: Snapshot,
     pub selected_region_id: Option<u64>,
@@ -156,10 +167,11 @@ pub struct EngineState {
     pub beat_gain: f32,
     pub beat_muted: bool,
     pub presets: Vec<EffectPreset>,
-    pub undo_stack: VecDeque<Snapshot>,
-    pub redo_stack: VecDeque<Snapshot>,
+    pub undo_stack: VecDeque<UndoEntry>,
+    pub redo_stack: VecDeque<UndoEntry>,
     pub lane_count: usize,
     pub bpm_manual_override: bool,
+    pub audio_clipboard: Option<AudioClip>,
     pub last_export_path: Option<String>,
     pub status_message: String,
 }
@@ -181,8 +193,9 @@ impl EngineState {
             presets: load_all_presets(),
             undo_stack: VecDeque::with_capacity(MAX_UNDO_LEVELS),
             redo_stack: VecDeque::with_capacity(MAX_UNDO_LEVELS),
-            lane_count: 1,
+            lane_count: crate::model::MIN_FREE_LANES,
             bpm_manual_override: false,
+            audio_clipboard: None,
             last_export_path: None,
             status_message: "Ready — drop a .wav file or press Capture".to_string(),
         }
@@ -192,7 +205,10 @@ impl EngineState {
         if self.undo_stack.len() >= MAX_UNDO_LEVELS {
             self.undo_stack.pop_front();
         }
-        self.undo_stack.push_back(self.snapshot.clone());
+        self.undo_stack.push_back(UndoEntry {
+            snapshot: self.snapshot.clone(),
+            source: self.source.clone(),
+        });
         self.redo_stack.clear();
     }
 

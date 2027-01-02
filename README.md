@@ -21,9 +21,11 @@ Instead of automating dozens of mixer tracks and send buses for vocal chops, stu
 
 ## Features
 
-- **24 Paintable Effects** — Brush effects onto the timeline with automatic non-overlapping lane packing, BPM grid snapping (40–240 BPM), and 64-level undo/redo.
+- **27 Paintable Effects & Free Multi-Lane Placement** — Paint and stack effects (including BPM-synced stereo **Delay** with vocal ducking) freely on any horizontal lane (6+ auto-expanding tracks, up to 16 lanes, with zero forced auto-repacking), BPM grid snapping (40–240 BPM), and 64-level undo/redo.
+- **Brush Paint & Select Modes** — Switch seamlessly between **Brush** mode (`B`: click to stamp, sweep to paint across layers, right-click sweep to erase) and **Select** mode (`V`: move, resize, and sculpt fades).
 - **Per-Region Dynamics** — Shape every painted region individually with Gain (`-24 dB` to `+12 dB`) and draggable Fade-In / Fade-Out handles.
-- **Full-Track Capture & Import** — Auto-sync capture to DAW Play/Stop transport (up to 60 minutes) or drag-and-drop any `.wav` file.
+- **Instant Live Capture & Import** — Starts recording incoming audio immediately the moment you press **Capture** (`C`), capturing live vocals, instrumentals, or DAW playback continuously until you press Stop (up to 60 minutes), or drag-and-drop any `.wav` file.
+- **Edison-Style Audio Editing** — Highlight any section of the waveform (using **Edit** mode `X` or `Shift + Drag` from any tool) to **Cut/Delete**, **Trim/Crop**, **Silence**, or **Normalize** (`-0.3 dBFS`) with automatic region shifting and full Undo/Redo.
 - **Reference Beat Auditioning** — Load an instrumental `.wav` to switch between **Solo** and **With Song** modes without baking the beat into exports.
 - **Native Drag-Out & Stem Export** — Drag the rendered 24-bit stereo mix or separated per-effect stems directly onto FL Studio's Playlist or any DAW timeline via Windows OLE drag-and-drop (reveals in Finder/file manager on macOS and Linux).
 - **Factory & User Presets** — Ships with curated presets per effect alongside persistent local user presets.
@@ -70,7 +72,7 @@ cargo run --release --bin vantal-standalone
 
 1. **Capture or Drop Audio** — Hit Play in your DAW to auto-capture up to 60 minutes of audio, or drag any `.wav` directly onto the canvas.
 2. **Load a Reference Beat (Optional)** — Drop your instrumental into the reference track to audition vocals in context.
-3. **Paint & Sculpt** — Pick one of the 16 effects, paint regions on the waveform, tweak per-region gain/fades, and adjust parameters or presets.
+3. **Paint & Sculpt** — Pick one of the 27 effects, click or sweep in **Brush** mode (`B`) to paint regions on the waveform (or switch to **Select** mode `V` to move/resize and sculpt per-region gain/fades), and adjust parameters or presets.
 4. **Drag Back to Your DAW** — Drag the rendered 24-bit mix or separated per-effect stems straight onto your timeline.
 
 ---
@@ -79,7 +81,7 @@ cargo run --release --bin vantal-standalone
 
 | Effect | What It Does |
 | :--- | :--- |
-| **Stutter** | Lead-in *S-s-so* vocal stutter, loop repeat & reverb |
+| **Stutter** | Pre-word lead-in vocal stutter, loop repeat & reverb |
 | **Throw** | Ping-pong dub delay & stereo tail |
 | **Deep** | Pitch down & dark low-end body |
 | **High** | Pitch up & airy top-end lift |
@@ -103,6 +105,37 @@ cargo run --release --bin vantal-standalone
 | **Granular** | Stereo micro-grain vocal cloud & octave sparkle |
 | **Orbit** | BPM-synced 8D spatial auto-pan & depth filter |
 | **Flanger** | BPM-synced stereo jet flanger & resonant sweep |
+| **Delay** | BPM-synced stereo echo with vocal ducking & warm tape feedback |
+| **Chorus** | Lush 3-voice analog stereo ensemble chorus |
+| **Tremolo** | BPM-synced rhythmic amplitude & stereo-phase modulation |
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Space` | Play / Stop |
+| `C` | Record / Stop Live Capture |
+| `B` / `V` / `X` | Switch tool: **Brush Paint** / **Select** / **Edison Edit** |
+| `Shift + Drag` | Select an audio range on the waveform (from any mode) |
+| `Del` / `Ctrl + X` | Cut & delete selected audio range (or delete selected effect region) |
+| `Ctrl + Del` / `Ctrl + T` | Trim / crop audio to selected range |
+| `Alt + Del` | Silence selected audio range |
+| `Ctrl + Shift + N` | Normalize selected audio range (or full clip) to `-0.3 dBFS` |
+| `Ctrl + A` / `Esc` | Select full audio / Clear selection |
+| `Ctrl + Z` / `Ctrl + Y` | Undo / Redo (effects & audio edits) |
+| `Ctrl + D` / `Ctrl + B` | Duplicate / Bypass selected region |
+| `N` / `Z` / `+` / `-` | Toggle 1/16 Snap / Zoom Fit / Zoom In & Out |
+| `H` / `M` / `K` | Toggle Solo/With Song / Mute Reference Beat / Audition selected region |
+| `Home` / `Enter` | Seek playhead to start (`0:00`) |
+| `←` / `→` | Nudge selected region or playhead by `1/16` beat (`Shift` = fine) |
+| `Ctrl+R` | Reverse selected audio range (Edison+) |
+| `Alt+I` / `Alt+O` | Fade-In / Fade-Out selected audio range (Edison+) |
+| `Ctrl+C` / `Ctrl+V` | Copy selected audio slice / Paste at playhead |
+| `L` | Toggle Loop playback on selected range |
+| `Tab` | Global Bypass A/B (instant raw vs. processed) |
+| `1–0`, `Q–P`, `A–G`, `J`, `;` | Select effect brush (1–27) |
 
 ---
 
@@ -116,12 +149,12 @@ vantal/
 ├── src/
 │   ├── lib.rs                 # Plugin entry point, real-time audio callback, VST3/CLAP exports
 │   ├── main.rs                # Standalone binary wrapper
-│   ├── editor.rs              # Native wry WebView host & IPC bridge
+│   ├── editor.rs              # Native wry WebView host (dark SS_BLACKRECT pre-surface, fast init) & IPC bridge
 │   ├── model.rs               # Effect types, parameters, lane packing, factory presets
 │   ├── state.rs               # Audio clips, 24-bit WAV codec, undo snapshots, plugin state
 │   ├── dsp/
 │   │   ├── worker.rs          # Lock-free background rendering worker & state sync
-│   │   ├── effects.rs         # DSP implementations for all 16 effects
+│   │   ├── effects.rs         # DSP implementations for all 27 effects
 │   │   └── utils.rs           # Interpolation, filtering, soft clipping & DSP helpers
 │   ├── platform/
 │   │   └── drag_out.rs        # 24-bit WAV / stem export & Windows OLE drag-and-drop

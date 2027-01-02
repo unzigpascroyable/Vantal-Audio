@@ -124,6 +124,7 @@ mod win32_deferred {
     const WS_VISIBLE: u32 = 0x1000_0000;
     const WS_CLIPCHILDREN: u32 = 0x0200_0000;
     const WS_CLIPSIBLINGS: u32 = 0x0400_0000;
+    const SS_BLACKRECT: u32 = 0x0000_0004;
     const SW_HIDE: i32 = 0;
 
     // Built-in Windows "STATIC" class (WndProc lives in user32.dll, never in Vantal.vst3)
@@ -272,8 +273,8 @@ mod win32_deferred {
         }
     }
 
-    /// Creates an isolated built-in `"STATIC"` child HWND and defers WebView2 initialization by
-    /// 30 ms via a Win32 timer so `IPlugView::attached()` returns immediately to FL Studio before
+    /// Creates an isolated dark built-in `"STATIC"` child HWND (`SS_BLACKRECT`) and defers WebView2
+    /// initialization by 10 ms via a Win32 timer so `IPlugView::attached()` returns immediately to FL Studio before
     /// `TPluginForm` finishes constructing.
     pub fn spawn_deferred(
         parent_hwnd: HWND,
@@ -303,7 +304,7 @@ mod win32_deferred {
                 WS_EX_CONTROLPARENT,
                 STATIC_CLASS.as_ptr(),
                 std::ptr::null(),
-                WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | SS_BLACKRECT,
                 0,
                 0,
                 w,
@@ -333,7 +334,7 @@ mod win32_deferred {
                 },
             );
 
-            let res = SetTimer(child_hwnd, timer_id, 30, Some(init_timer_proc));
+            let res = SetTimer(child_hwnd, timer_id, 10, Some(init_timer_proc));
             if res == 0 {
                 let _ = pending_map().lock().remove(&timer_id);
                 destroy_hwnd_safe(child_hwnd);

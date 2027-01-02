@@ -209,54 +209,24 @@ impl Plugin for Vantal {
 
         if self.shared.is_capturing.load(Ordering::Acquire) {
             if !self.shared.capture_auto_stop.load(Ordering::Acquire) {
-                let mut recording = self.shared.capture_recording_active.load(Ordering::Acquire);
-
-                if !recording {
-                    if transport.playing {
-                        // Lock exact sample origin the instant DAW starts playing the Playlist
-                        let origin = transport.pos_samples().unwrap_or(0).max(0);
-                        self.shared
-                            .capture_origin_samples
-                            .store(origin, Ordering::Relaxed);
-                        self.shared
-                            .capture_synced_to_host
-                            .store(true, Ordering::Release);
-                        self.shared
-                            .capture_recording_active
-                            .store(true, Ordering::Release);
-                        self.capture_stop_grace_samples = 0;
-                        recording = true;
-                    } else if block_has_signal(channels, num_samples) {
-                        // Standalone or live mic input while DAW transport is stopped
-                        self.shared
-                            .capture_origin_samples
-                            .store(0, Ordering::Relaxed);
-                        self.shared
-                            .capture_synced_to_host
-                            .store(false, Ordering::Release);
-                        self.shared
-                            .capture_recording_active
-                            .store(true, Ordering::Release);
-                        self.capture_stop_grace_samples = 0;
-                        recording = true;
-                    }
-                } else if self.shared.capture_synced_to_host.load(Ordering::Acquire) {
-                    if transport.playing {
-                        self.capture_stop_grace_samples = 0;
+                if !self.shared.capture_recording_active.load(Ordering::Acquire) {
+                    let origin = if transport.playing {
+                        transport.pos_samples().unwrap_or(0).max(0)
                     } else {
-                        // Auto-finalize cleanly after ~150 ms of sustained DAW stop
-                        self.capture_stop_grace_samples += num_samples;
-                        let grace_limit = (self.shared.sample_rate() * 0.15) as usize;
-                        if self.capture_stop_grace_samples >= grace_limit {
-                            self.shared.capture_auto_stop.store(true, Ordering::Release);
-                            recording = false;
-                        }
-                    }
+                        0
+                    };
+                    self.shared
+                        .capture_origin_samples
+                        .store(origin, Ordering::Relaxed);
+                    self.shared
+                        .capture_synced_to_host
+                        .store(false, Ordering::Release);
+                    self.shared
+                        .capture_recording_active
+                        .store(true, Ordering::Release);
                 }
-
-                if recording {
-                    self.capture_input(channels, num_samples);
-                }
+                // Record incoming audio immediately while passing live audio through untouched
+                self.capture_input(channels, num_samples);
             }
             // KeepAlive prevents FL Studio Smart Disable from suspending capture during silent gaps
             return ProcessStatus::KeepAlive;
@@ -271,6 +241,8 @@ impl Plugin for Vantal {
         if total_len == 0 {
             return ProcessStatus::Normal;
         }
+        let global_bypass = self.shared.global_bypass.load(Ordering::Acquire);
+        let dry_len = rendered.dry_source.len();
 
         if self.shared.audition_active.load(Ordering::Acquire) {
             let start = self
@@ -293,12 +265,20 @@ impl Plugin for Vantal {
             let beat_ref = if beat_gain > 0.001 { self.active_beat.as_deref().filter(|b| !b.is_empty()) } else { None };
             for i in 0..num_samples {
                 if self.audition_pos < end {
-                    let mut l = rendered.left[self.audition_pos];
-                    let mut r = rendered.right[self.audition_pos];
+                    let pos = self.audition_pos;
+                    let (mut l, mut r) = if global_bypass {
+                        if pos < dry_len {
+                            (rendered.dry_source.left[pos], rendered.dry_source.right[pos])
+                        } else {
+                            (0.0, 0.0)
+                        }
+                    } else {
+                        (rendered.left[pos], rendered.right[pos])
+                    };
                     if let Some(beat) = beat_ref {
-                        if self.audition_pos < beat.len() {
-                            l = soft_clip(l + beat.left[self.audition_pos] * beat_gain);
-                            r = soft_clip(r + beat.right[self.audition_pos] * beat_gain);
+                        if pos < beat.len() {
+                            l = soft_clip(l + beat.left[pos] * beat_gain);
+                            r = soft_clip(r + beat.right[pos] * beat_gain);
                         }
                     }
                     write_frame(channels, num_channels, i, l, r);
@@ -333,13 +313,16 @@ impl Plugin for Vantal {
             for i in 0..num_samples {
                 if rel >= 0 && (rel as usize) < total_len {
                     let idx = rel as usize;
-                    write_frame(
-                        channels,
-                        num_channels,
-                        i,
-                        rendered.left[idx],
-                        rendered.right[idx],
-                    );
+                    let (l, r) = if global_bypass {
+                        if idx < dry_len {
+                            (rendered.dry_source.left[idx], rendered.dry_source.right[idx])
+                        } else {
+                            (0.0, 0.0)
+                        }
+                    } else {
+                        (rendered.left[idx], rendered.right[idx])
+                    };
+                    write_frame(channels, num_channels, i, l, r);
                 }
                 rel += 1;
             }
@@ -354,25 +337,50 @@ impl Plugin for Vantal {
         }
 
         if solo_playing {
-            if self.playhead_pos >= total_len {
-                self.playhead_pos = 0;
+            let loop_on = self.shared.loop_enabled.load(Ordering::Acquire);
+            let raw_ls = self
+                .shared
+                .loop_start
+                .load(Ordering::Relaxed)
+                .min(total_len.saturating_sub(1));
+            let raw_le = self
+                .shared
+                .loop_end
+                .load(Ordering::Relaxed)
+                .min(total_len);
+            let (ls, le) = if loop_on && raw_le > raw_ls + 16 {
+                (raw_ls, raw_le)
+            } else {
+                (0, total_len)
+            };
+
+            if self.playhead_pos < ls || self.playhead_pos >= le {
+                self.playhead_pos = ls;
             }
 
             let beat_gain = if self.shared.beat_muted.load(Ordering::Acquire) { 0.0 } else { f32::from_bits(self.shared.beat_gain_bits.load(Ordering::Relaxed)).clamp(0.0, 1.5) };
             let beat_ref = if beat_gain > 0.001 { self.active_beat.as_deref().filter(|b| !b.is_empty()) } else { None };
             for i in 0..num_samples {
-                let mut l = rendered.left[self.playhead_pos];
-                let mut r = rendered.right[self.playhead_pos];
+                let pos = self.playhead_pos;
+                let (mut l, mut r) = if global_bypass {
+                    if pos < dry_len {
+                        (rendered.dry_source.left[pos], rendered.dry_source.right[pos])
+                    } else {
+                        (0.0, 0.0)
+                    }
+                } else {
+                    (rendered.left[pos], rendered.right[pos])
+                };
                 if let Some(beat) = beat_ref {
-                    if self.playhead_pos < beat.len() {
-                        l = soft_clip(l + beat.left[self.playhead_pos] * beat_gain);
-                        r = soft_clip(r + beat.right[self.playhead_pos] * beat_gain);
+                    if pos < beat.len() {
+                        l = soft_clip(l + beat.left[pos] * beat_gain);
+                        r = soft_clip(r + beat.right[pos] * beat_gain);
                     }
                 }
                 write_frame(channels, num_channels, i, l, r);
                 self.playhead_pos += 1;
-                if self.playhead_pos >= total_len {
-                    self.playhead_pos = 0;
+                if self.playhead_pos >= le {
+                    self.playhead_pos = ls;
                 }
             }
 
@@ -406,6 +414,7 @@ fn write_frame(
     }
 }
 
+#[allow(dead_code)]
 #[inline]
 fn block_has_signal(channels: &[&mut [f32]], num_samples: usize) -> bool {
     const THRESHOLD: f32 = 0.0005; // ~ -66 dBFS

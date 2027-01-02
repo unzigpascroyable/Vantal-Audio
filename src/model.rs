@@ -27,10 +27,13 @@ pub enum EffectType {
     Granular,
     Orbit,
     Flanger,
+    Delay,
+    Chorus,
+    Tremolo,
 }
 
 impl EffectType {
-    pub const ALL: [EffectType; 24] = [
+    pub const ALL: [EffectType; 27] = [
         EffectType::Stutter,
         EffectType::Throw,
         EffectType::Deep,
@@ -55,6 +58,9 @@ impl EffectType {
         EffectType::Granular,
         EffectType::Orbit,
         EffectType::Flanger,
+        EffectType::Delay,
+        EffectType::Chorus,
+        EffectType::Tremolo,
     ];
 
     pub fn name(self) -> &'static str {
@@ -83,12 +89,15 @@ impl EffectType {
             EffectType::Granular => "Granular",
             EffectType::Orbit => "Orbit",
             EffectType::Flanger => "Flanger",
+            EffectType::Delay => "Delay",
+            EffectType::Chorus => "Chorus",
+            EffectType::Tremolo => "Tremolo",
         }
     }
 
     pub fn tagline(self) -> &'static str {
         match self {
-            EffectType::Stutter => "Lead-in S-s-so vocal stutter & loop repeat",
+            EffectType::Stutter => "Pre-word lead-in vocal stutter & loop repeat",
             EffectType::Throw => "Ping-pong dub delay & stereo tail",
             EffectType::Deep => "Pitch down & dark low-end body",
             EffectType::High => "Pitch up & airy top-end lift",
@@ -112,6 +121,9 @@ impl EffectType {
             EffectType::Granular => "Stereo micro-grain vocal cloud & octave sparkle",
             EffectType::Orbit => "BPM-synced 8D spatial auto-pan & depth filter",
             EffectType::Flanger => "BPM-synced stereo jet flanger & resonant sweep",
+            EffectType::Delay => "BPM-synced stereo echo with vocal ducking & tape warmth",
+            EffectType::Chorus => "Lush 3-voice analog stereo ensemble chorus",
+            EffectType::Tremolo => "BPM-synced rhythmic amplitude & stereo-phase modulation",
         }
     }
 
@@ -141,6 +153,9 @@ impl EffectType {
             EffectType::Granular => "#7A9E8A",
             EffectType::Orbit => "#5D8F9E",
             EffectType::Flanger => "#8B7BB8",
+            EffectType::Delay => "#4D9E9E",
+            EffectType::Chorus => "#5B9E88",
+            EffectType::Tremolo => "#C48A4E",
         }
     }
 
@@ -316,6 +331,29 @@ impl EffectType {
                 p.feedback = 0.58;
                 p.width = 0.80;
                 p.tone = 0.70;
+            }
+            EffectType::Delay => {
+                p.mix = 0.50;
+                p.rate = SyncRate::Eighth;
+                p.feedback = 0.45;
+                p.tone = 0.58;
+                p.width = 0.60;
+                p.depth = 0.35;
+            }
+            EffectType::Chorus => {
+                p.mix = 0.62;
+                p.rate = SyncRate::Half;
+                p.depth = 0.55;
+                p.width = 0.85;
+                p.tone = 0.72;
+            }
+            EffectType::Tremolo => {
+                p.mix = 1.0;
+                p.rate = SyncRate::Eighth;
+                p.depth = 0.75;
+                p.duty = 0.55;
+                p.width = 0.35;
+                p.tone = 0.80;
             }
         }
         p.clamped(self)
@@ -725,6 +763,8 @@ pub struct Snapshot {
     pub bpm: f64,
     pub snap: bool,
     pub next_region_id: u64,
+    pub muted_lanes: Vec<usize>,
+    pub solo_lanes: Vec<usize>,
 }
 
 impl Default for Snapshot {
@@ -734,10 +774,29 @@ impl Default for Snapshot {
             bpm: 120.0,
             snap: true,
             next_region_id: 1,
+            muted_lanes: Vec::new(),
+            solo_lanes: Vec::new(),
         }
     }
 }
 
+pub const MIN_FREE_LANES: usize = 6;
+pub const MAX_FREE_LANES: usize = 16;
+
+/// Returns the visible lane count without overwriting any region's manually placed `lane`.
+/// Keeps at least `MIN_FREE_LANES` rows and always leaves 1 open lane below the lowest used lane
+/// (up to `MAX_FREE_LANES`) so users can place and stack effects freely anywhere on the timeline.
+pub fn compute_lane_count(regions: &[EffectRegion]) -> usize {
+    let max_used = regions.iter().map(|r| r.lane + 1).max().unwrap_or(0);
+    let desired = if max_used >= MIN_FREE_LANES {
+        max_used + 1
+    } else {
+        MIN_FREE_LANES
+    };
+    desired.clamp(MIN_FREE_LANES, MAX_FREE_LANES)
+}
+
+#[allow(dead_code)]
 pub fn pack_lanes(regions: &mut [EffectRegion]) -> usize {
     if regions.is_empty() {
         return 1;
@@ -807,7 +866,7 @@ pub fn factory_presets() -> Vec<EffectPreset> {
 
     let mut p = EffectType::Stutter.default_params();
     p.stutter_lead_in = true; p.repeats = 2; p.rate = SyncRate::Eighth; p.fade_in = 0.45; p.reverb = 0.25;
-    out.push(EffectPreset { name: "UK Drill S-s-so".into(), effect: EffectType::Stutter, params: p, factory: true });
+    out.push(EffectPreset { name: "UK Drill Lead-In".into(), effect: EffectType::Stutter, params: p, factory: true });
 
     let mut p = EffectType::Stutter.default_params();
     p.stutter_lead_in = true; p.repeats = 4; p.rate = SyncRate::Sixteenth; p.fade_in = 0.72; p.reverb = 0.52;
@@ -932,6 +991,34 @@ pub fn factory_presets() -> Vec<EffectPreset> {
     let mut p = EffectType::Flanger.default_params();
     p.rate = SyncRate::Quarter; p.depth = 0.50; p.feedback = 0.42; p.width = 0.92; p.tone = 0.80; p.mix = 0.58;
     out.push(EffectPreset { name: "Liquid Ad-Lib".into(), effect: EffectType::Flanger, params: p, factory: true });
+
+    let mut p = EffectType::Delay.default_params();
+    p.rate = SyncRate::Eighth; p.feedback = 0.45; p.tone = 0.60; p.width = 0.55; p.depth = 0.45; p.mix = 0.52;
+    out.push(EffectPreset { name: "Vocal 1/8 Duck".into(), effect: EffectType::Delay, params: p, factory: true });
+
+    let mut p = EffectType::Delay.default_params();
+    p.rate = SyncRate::Sixteenth; p.feedback = 0.18; p.tone = 0.65; p.width = 0.35; p.depth = 0.15; p.mix = 0.48;
+    out.push(EffectPreset { name: "Slapback 1/16".into(), effect: EffectType::Delay, params: p, factory: true });
+
+    let mut p = EffectType::Delay.default_params();
+    p.rate = SyncRate::Quarter; p.feedback = 0.68; p.tone = 0.42; p.width = 0.85; p.depth = 0.30; p.mix = 0.58;
+    out.push(EffectPreset { name: "Dub Quarter 1/4".into(), effect: EffectType::Delay, params: p, factory: true });
+
+    let mut p = EffectType::Chorus.default_params();
+    p.rate = SyncRate::Half; p.depth = 0.52; p.width = 0.88; p.tone = 0.74; p.mix = 0.60;
+    out.push(EffectPreset { name: "Lush Vocal Hook".into(), effect: EffectType::Chorus, params: p, factory: true });
+
+    let mut p = EffectType::Chorus.default_params();
+    p.rate = SyncRate::Whole; p.depth = 0.82; p.width = 1.0; p.tone = 0.58; p.mix = 0.78;
+    out.push(EffectPreset { name: "Wide 80s Ensemble".into(), effect: EffectType::Chorus, params: p, factory: true });
+
+    let mut p = EffectType::Tremolo.default_params();
+    p.rate = SyncRate::Eighth; p.depth = 0.78; p.duty = 0.55; p.width = 0.25; p.mix = 1.0;
+    out.push(EffectPreset { name: "Pulse 1/8".into(), effect: EffectType::Tremolo, params: p, factory: true });
+
+    let mut p = EffectType::Tremolo.default_params();
+    p.rate = SyncRate::Sixteenth; p.depth = 0.88; p.duty = 0.35; p.width = 1.0; p.mix = 1.0;
+    out.push(EffectPreset { name: "Stereo Pan 1/16".into(), effect: EffectType::Tremolo, params: p, factory: true });
 
     out
 }

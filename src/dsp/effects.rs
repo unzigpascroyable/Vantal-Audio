@@ -173,6 +173,9 @@ fn render_timeline_internal(
             EffectType::Granular => render_granular(slice_l, slice_r, sr, region.id, &params),
             EffectType::Orbit => render_orbit(slice_l, slice_r, sr, safe_bpm, start, &params),
             EffectType::Flanger => render_flanger(slice_l, slice_r, sr, safe_bpm, start, &params),
+            EffectType::Delay => render_delay(slice_l, slice_r, sr, safe_bpm, &params),
+            EffectType::Chorus => render_chorus(slice_l, slice_r, sr, safe_bpm, start, &params),
+            EffectType::Tremolo => render_tremolo(slice_l, slice_r, sr, safe_bpm, start, &params),
         };
 
         let mix = params.mix.clamp(0.0, 1.0);
@@ -252,6 +255,16 @@ pub fn estimate_tail_secs(region: &EffectRegion, bpm: f64) -> f64 {
             let delay_tail = (delay_s * echoes).min(4.5);
             let rev_tail = if p.reverb > 0.02 { 2.2 } else { 0.0 };
             delay_tail.max(rev_tail)
+        }
+        EffectType::Delay => {
+            let delay_s = p.rate.duration_secs(bpm);
+            let fb = p.feedback.clamp(0.0, 0.92) as f64;
+            let echoes = if fb < 0.05 {
+                1.5
+            } else {
+                (-5.5 / fb.ln()).clamp(1.5, 16.0)
+            };
+            (delay_s * echoes).min(5.0)
         }
         EffectType::Shimmer => (1.8 + p.reverb as f64 * 2.8 + p.feedback as f64 * 1.2).min(5.2),
         EffectType::Freeze => (0.8 + p.reverb as f64 * 3.2).min(4.2),
@@ -2682,6 +2695,236 @@ fn render_flanger(
     }
 }
 
+fn render_delay(
+    in_l: &[f32],
+    in_r: &[f32],
+    sr: f32,
+    bpm: f64,
+    params: &EffectParams,
+) -> RegionWetResult {
+    let n = in_l.len();
+    if n < 16 {
+        return RegionWetResult {
+            wet_l: vec![0.0_f32; n],
+            wet_r: vec![0.0_f32; n],
+            tail_l: Vec::new(),
+            tail_r: Vec::new(),
+            additive_in_region: true,
+        };
+    }
+
+    let delay_s = params.rate.duration_secs(bpm);
+    let base_delay = (delay_s * sr as f64).round().clamp(32.0, (sr * 2.5) as f64) as f32;
+    let width = params.width.clamp(0.0, 1.0);
+    // Subtle stereo offset when width > 0 for spacious studio echoes
+    let stereo_offset = 1.0 - width * 0.14;
+    let delay_samples_l = base_delay;
+    let delay_samples_r = (base_delay * stereo_offset).max(32.0);
+
+    let max_d = (delay_samples_l.max(delay_samples_r) as usize) + 64;
+    let mut dl_l = FractionalDelay::new(max_d);
+    let mut dl_r = FractionalDelay::new(max_d);
+
+    let tone = params.tone.clamp(0.0, 1.0);
+    let lp_freq = 900.0 * (15.5_f32).powf(tone);
+    let hp_freq = 120.0 + (1.0 - tone) * 140.0;
+    let mut lp_l = Biquad::lowpass(sr, lp_freq, 0.707);
+    let mut lp_r = Biquad::lowpass(sr, lp_freq, 0.707);
+    let mut hp_l = Biquad::highpass(sr, hp_freq, 0.707);
+    let mut hp_r = Biquad::highpass(sr, hp_freq, 0.707);
+
+    let fb = params.feedback.clamp(0.0, 0.90);
+    let duck_amt = params.depth.clamp(0.0, 1.0);
+    let mut env_follow = OnePole::new(sr, 32.0, 0.0);
+
+    let tail_secs = if fb < 0.05 {
+        (delay_s * 1.5).max(0.45)
+    } else {
+        let echoes = (-5.5 / (fb as f64).ln()).clamp(1.5, 16.0);
+        (delay_s * echoes).clamp(0.45, 5.0)
+    };
+    let tail_len = (tail_secs * sr as f64).round() as usize;
+
+    let mut wet_l = vec![0.0_f32; n];
+    let mut wet_r = vec![0.0_f32; n];
+    let mut tail_l = vec![0.0_f32; tail_len];
+    let mut tail_r = vec![0.0_f32; tail_len];
+
+    let in_fade = ((0.006 * sr) as usize).min(n / 4).max(4);
+    let cross = width * 0.55;
+
+    for i in 0..(n + tail_len) {
+        let (x_l, x_r) = if i < n {
+            let env = crossfade_gain(i, n, in_fade);
+            (in_l[i] * env, in_r[i] * env)
+        } else {
+            (0.0, 0.0)
+        };
+
+        let dry_peak = x_l.abs().max(x_r.abs());
+        let dry_env = env_follow.process(dry_peak);
+        let duck_gain = if duck_amt > 0.01 {
+            let reduction = (dry_env * 4.5 * duck_amt).clamp(0.0, 0.82);
+            1.0 - reduction
+        } else {
+            1.0
+        };
+
+        let tap_l = dl_l.read_cubic(delay_samples_l);
+        let tap_r = dl_r.read_cubic(delay_samples_r);
+
+        let filt_l = soft_clip(hp_l.process(lp_l.process(tap_l)) * 1.04) * 0.96;
+        let filt_r = soft_clip(hp_r.process(lp_r.process(tap_r)) * 1.04) * 0.96;
+
+        let fb_l = filt_l * (1.0 - cross) + filt_r * cross;
+        let fb_r = filt_r * (1.0 - cross) + filt_l * cross;
+
+        dl_l.push(x_l + fb_l * fb);
+        dl_r.push(x_r + fb_r * fb);
+
+        let out_l = filt_l * duck_gain;
+        let out_r = filt_r * duck_gain;
+
+        if i < n {
+            wet_l[i] = out_l;
+            wet_r[i] = out_r;
+        } else {
+            let ti = i - n;
+            tail_l[ti] = out_l;
+            tail_r[ti] = out_r;
+        }
+    }
+
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l,
+        tail_r,
+        additive_in_region: true,
+    }
+}
+
+fn render_chorus(
+    in_l: &[f32],
+    in_r: &[f32],
+    sr: f32,
+    bpm: f64,
+    start_sample: usize,
+    params: &EffectParams,
+) -> RegionWetResult {
+    let n = in_l.len();
+    let period_samples = (params.rate.duration_secs(bpm) * 2.0 * sr as f64).max(128.0);
+    let depth = params.depth.clamp(0.0, 1.0);
+    let width = params.width.clamp(0.0, 1.0);
+    let tone = params.tone.clamp(0.0, 1.0);
+
+    let max_delay = ((0.045 * sr) as usize).max(256);
+    let mut dl_l = FractionalDelay::new(max_delay);
+    let mut dl_r = FractionalDelay::new(max_delay);
+
+    let lp_fc = 2200.0 * (8.5_f32).powf(tone);
+    let mut lp_l = Biquad::lowpass(sr, lp_fc, 0.707);
+    let mut lp_r = Biquad::lowpass(sr, lp_fc, 0.707);
+
+    let mut wet_l = vec![0.0_f32; n];
+    let mut wet_r = vec![0.0_f32; n];
+
+    let base_ms: [f32; 3] = [8.5, 14.0, 20.5];
+    let mod_ms = 1.5 + depth * 7.5;
+    let phase_offsets: [f32; 3] = [0.0, TAU / 3.0, 2.0 * TAU / 3.0];
+
+    for i in 0..n {
+        dl_l.push(in_l[i]);
+        dl_r.push(in_r[i]);
+
+        let abs_s = (start_sample + i) as f64;
+        let phase = ((abs_s % period_samples) / period_samples) as f32 * TAU;
+
+        let mut sum_l = 0.0_f32;
+        let mut sum_r = 0.0_f32;
+
+        for v in 0..3 {
+            let lfo_l = 0.5 * (1.0 + (phase + phase_offsets[v]).sin());
+            let lfo_r = 0.5 * (1.0 + (phase + phase_offsets[v] + width * 1.85).sin());
+            let d_l = ((base_ms[v] + lfo_l * mod_ms) * 0.001 * sr).clamp(2.0, (max_delay - 4) as f32);
+            let d_r = ((base_ms[v] + lfo_r * mod_ms) * 0.001 * sr).clamp(2.0, (max_delay - 4) as f32);
+            let tap_l = dl_l.read_cubic(d_l);
+            let tap_r = dl_r.read_cubic(d_r);
+            if v == 1 {
+                sum_l += tap_l * (1.0 - width * 0.35) + tap_r * (width * 0.35);
+                sum_r += tap_r * (1.0 - width * 0.35) + tap_l * (width * 0.35);
+            } else {
+                sum_l += tap_l;
+                sum_r += tap_r;
+            }
+        }
+
+        let ens_l = lp_l.process(sum_l * 0.36);
+        let ens_r = lp_r.process(sum_r * 0.36);
+
+        wet_l[i] = in_l[i] * 0.52 + ens_l * 0.78;
+        wet_r[i] = in_r[i] * 0.52 + ens_r * 0.78;
+    }
+
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l: Vec::new(),
+        tail_r: Vec::new(),
+        additive_in_region: false,
+    }
+}
+
+fn render_tremolo(
+    in_l: &[f32],
+    in_r: &[f32],
+    sr: f32,
+    bpm: f64,
+    start_sample: usize,
+    params: &EffectParams,
+) -> RegionWetResult {
+    let n = in_l.len();
+    let period_samples = (params.rate.duration_secs(bpm) * sr as f64).max(32.0);
+    let depth = params.depth.clamp(0.0, 1.0);
+    let shape = params.duty.clamp(0.10, 0.95);
+    let width = params.width.clamp(0.0, 1.0);
+    let tone = params.tone.clamp(0.0, 1.0);
+
+    let lp_fc = 2400.0 * (8.0_f32).powf(tone);
+    let mut lp_l = Biquad::lowpass(sr, lp_fc, 0.707);
+    let mut lp_r = Biquad::lowpass(sr, lp_fc, 0.707);
+
+    let mut wet_l = vec![0.0_f32; n];
+    let mut wet_r = vec![0.0_f32; n];
+    let phase_off = width * PI;
+    // Lower shape -> sharper square-like pulse; higher shape -> smooth sine
+    let sharpness = (1.0 + (1.0 - shape) * 5.0).clamp(1.0, 6.0);
+
+    for i in 0..n {
+        let abs_s = (start_sample + i) as f64;
+        let p = ((abs_s % period_samples) / period_samples) as f32;
+        let s_l = (TAU * p).sin();
+        let s_r = (TAU * p + phase_off).sin();
+
+        let env_l = 0.5 + 0.5 * (s_l * sharpness).tanh();
+        let env_r = 0.5 + 0.5 * (s_r * sharpness).tanh();
+
+        let g_l = 1.0 - depth * (1.0 - env_l);
+        let g_r = 1.0 - depth * (1.0 - env_r);
+
+        wet_l[i] = lp_l.process(in_l[i] * g_l);
+        wet_r[i] = lp_r.process(in_r[i] * g_r);
+    }
+
+    RegionWetResult {
+        wet_l,
+        wet_r,
+        tail_l: Vec::new(),
+        tail_r: Vec::new(),
+        additive_in_region: false,
+    }
+}
+
 pub fn render_effect_stems(
     source: &AudioClip,
     regions: &[EffectRegion],
@@ -2720,7 +2963,7 @@ pub fn render_effect_stems(
         if eff_regions.is_empty() {
             continue;
         }
-        let is_pure_delta = matches!(eff, EffectType::Throw | EffectType::BackVerb)
+        let is_pure_delta = matches!(eff, EffectType::Throw | EffectType::Delay | EffectType::BackVerb)
             || (eff == EffectType::Stutter && eff_regions.iter().all(|r| r.params.stutter_lead_in))
             || (eff == EffectType::Riser && eff_regions.iter().all(|r| r.params.riser_lead_in));
 
